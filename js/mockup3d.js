@@ -42,17 +42,52 @@ const CAL = {
   // caído e manga mais comprida). A arte entra pela mesma projeção — as UVs
   // são calculadas antes de deformar. Para trocar por um modelo próprio,
   // ponha o .glb em img/mockup3d/ e o nome dele em `arquivo` (e calibre).
-  oversize: {
-    largura: 1.14, profundidade: 1.08, comprimento: 1.05,
-    mangaComprimento: 1.4, ombroCaido: [0.035, 0.05]
-  },
+  // Gola careca (redonda; careca e oversize): a borda do V sobe até `fundo`
+  // abaixo do ombro da gola, com o meio a `frente` do centro do pescoço; a
+  // frente estica a partir de `yBase`.
+  careca: { meiaLargura: 0.11, fundo: 0.06, frente: 0.115, yBase: 0.55 },
   // Altura em que a camiseta "flutua" acima do chão (a sombra fica embaixo).
   flutua: 0.05
 };
 
 // Modelos de camiseta do mockup (time.producao.modelo3d).
-const MODELOS = { golaV: "Gola V", oversize: "Oversize" };
+const MODELOS = { golaV: "Gola V", careca: "Gola careca", oversize: "Oversize" };
 const modeloValido = (m) => (MODELOS[m] ? m : "golaV");
+
+// Forma de cada modelo, a partir da malha da gola V. As proporções do corpo
+// e da manga vêm da faca cadastrada (aba Tamanhos) quando ela é passada em
+// `pecas.molde` — assim o 3D acompanha o molde (gola V, oversize ou outro).
+const FORMAS = {
+  golaV: { careca: false, largura: 1, profundidade: 1, comprimento: 1, mangaComprimento: 1, ombroCaido: [0, 0] },
+  careca: { careca: true, largura: 1, profundidade: 1, comprimento: 1, mangaComprimento: 1, ombroCaido: [0, 0] },
+  oversize: { careca: true, largura: 1.14, profundidade: 1.08, comprimento: 1.05, mangaComprimento: 1.4, ombroCaido: [0.035, 0.05] }
+};
+
+// Forma final: a do modelo ajustada às medidas da faca (mm do molde da
+// frente e da manga). Sem faca, a forma padrão do modelo.
+function formaDoModelo(tipo, molde) {
+  const c = CAL.camisa;
+  const f = { ...FORMAS[modeloValido(tipo)] };
+  const fr = molde && molde.frente;
+  if (fr && fr.w > 0 && fr.h > 0) {
+    // Largura/altura da frente: a do molde contra a da malha.
+    const r0 = (2 * c.meiaLargura) / c.topo;
+    f.largura = f.comprimento * Math.max(0.8, Math.min(1.6, fr.w / fr.h / r0));
+    const mg = molde.manga;
+    if (mg && mg.h > 0) {
+      const ombro = new THREE.Vector2(...c.manga.ombro), barra = new THREE.Vector2(...c.manga.barra);
+      const s0 = ombro.distanceTo(barra) / c.topo;
+      f.mangaComprimento = Math.max(0.7, Math.min(2.2, mg.h / fr.h / s0));
+    }
+  }
+  return f;
+}
+
+// Chave do modelo pronto (tipo + medidas da faca, arredondadas).
+function chaveDoModelo(tipo, molde) {
+  const f = formaDoModelo(tipo, molde);
+  return [modeloValido(tipo), f.largura.toFixed(3), f.mangaComprimento.toFixed(3)].join(":");
+}
 
 const MAT = { frente: 0, costas: 1, mangaDir: 2, mangaEsq: 3, gola: 4 };
 
@@ -144,6 +179,26 @@ function prepararCamisa(geoOrig) {
   const p = new THREE.Vector3(), q = new THREE.Vector2();
   for (let t = 0; t < n / 3; t++) {
     const r = regiao[t];
+    if (r === MAT.gola) {
+      // Gola: a tira do molde dá a volta no pescoço. u = 0,5 no meio da
+      // frente e a emenda (0/1) no meio das costas; v = da borda de cima
+      // (o alto do molde) até a largura da faixa.
+      const us = [];
+      for (let k = 0; k < 3; k++) {
+        p.fromBufferAttribute(P, t * 3 + k);
+        us.push(0.5 + Math.atan2(p.x, p.z - zc) / (2 * Math.PI));
+      }
+      // Triângulo na emenda: todos do mesmo lado (a textura repete em u).
+      if (Math.max(...us) - Math.min(...us) > 0.5) for (let k = 0; k < 3; k++) if (us[k] < 0.5) us[k] += 1;
+      for (let k = 0; k < 3; k++) {
+        const i = t * 3 + k;
+        p.fromBufferAttribute(P, i);
+        const v = Math.max(0, Math.min(1, (topoGola[bin(p.x, p.z)] - p.y) / c.gola.faixa));
+        uv[i * 2] = us[k];
+        uv[i * 2 + 1] = 1 - v;
+      }
+      continue;
+    }
     for (let k = 0; k < 3; k++) {
       const i = t * 3 + k;
       p.fromBufferAttribute(P, i);
@@ -196,18 +251,74 @@ function prepararCamisa(geoOrig) {
   return novo;
 }
 
+// Gola careca (redonda) a partir do V: a borda do V na frente sobe até uma
+// curva redonda perto do pescoço, e a frente embaixo dela estica junto (a
+// faixa da gola vai com a borda). Devolve (x, y, z) → [y, z], ou null.
+function golaCareca(P) {
+  const d = CAL.careca;
+  // Borda do V na frente: em cada x, o ponto mais alto da frente.
+  let zs = 0, zn = 0;
+  for (let i = 0; i < P.count; i++) if (P.getY(i) > 0.9) { zs += P.getZ(i); zn++; }
+  const zc = zn ? zs / zn : 0;
+  const PASSO = 0.005, N = Math.round(d.meiaLargura / PASSO) + 2;
+  const borda = Array.from({ length: 2 * N + 1 }, () => null);
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    if (z < zc + 0.03 || y < 0.75 || Math.abs(x) > d.meiaLargura + PASSO * 2) continue;
+    const k = Math.round(x / PASSO) + N;
+    if (!borda[k] || y > borda[k][0]) borda[k] = [y, z];
+  }
+  for (let k = 0; k < borda.length; k++) if (!borda[k]) borda[k] = borda[k - 1] || borda[k + 1] || [0.9, 0];
+  // Média com os vizinhos: a borda sem dentes (a malha não é regular).
+  const bruta = borda.map((b) => b.slice());
+  for (let k = 1; k < borda.length - 1; k++) {
+    borda[k] = [0, 1].map((j) => (bruta[k - 1][j] + 2 * bruta[k][j] + bruta[k + 1][j]) / 4);
+  }
+  const naBorda = (x) => {
+    const f = x / PASSO + N, k0 = Math.max(0, Math.min(borda.length - 2, Math.floor(f))), t = f - k0;
+    const a = borda[k0], b = borda[k0 + 1];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const W = d.meiaLargura;
+  const [yOmbro, zOmbro] = naBorda(W);
+  return (x, y, z) => {
+    const ax = Math.abs(x);
+    if (ax >= W || z < zc + 0.02 || y < d.yBase) return [y, z];
+    const [ht, zt] = naBorda(x);
+    // Curva redonda: do ombro do V (|x| = W) até o meio da frente.
+    const e = Math.sqrt(1 - (ax / W) ** 2);
+    const hc = yOmbro - d.fundo * e;
+    const zAlvo = zOmbro + (d.frente + zc - zOmbro) * e;
+    if (hc <= ht) return [y, z];
+    // Acima da borda (o avesso da faixa): sobe junto, sem esticar.
+    if (y >= ht) return [y + (hc - ht), z + (zAlvo - zt)];
+    const t = (y - d.yBase) / (ht - d.yBase);
+    const ny = d.yBase + t * (hc - d.yBase);
+    return [ny, z + (zAlvo - zt) * t * t * t];
+  };
+}
+
 // Oversize a partir da gola V já preparada (regiões e UVs prontas): a
 // deformação é contínua (depende só da posição), então não rasga nas
 // costuras entre tronco e manga.
-function deformarOversize(geoBase) {
-  const c = CAL.camisa, d = CAL.oversize;
+function deformarModelo(geoBase, d) {
+  const c = CAL.camisa;
   const geo = geoBase.clone();
   const P = geo.attributes.position;
   const ombro = new THREE.Vector2(...c.manga.ombro), barra = new THREE.Vector2(...c.manga.barra);
   const eixo = new THREE.Vector2().subVectors(barra, ombro).normalize();
   const suave = (t) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
+  const careca = d.careca ? golaCareca(P) : null;
+  const alisar = new Uint8Array(P.count);
   for (let i = 0; i < P.count; i++) {
-    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const x = P.getX(i);
+    let y = P.getY(i), z = P.getZ(i);
+    if (careca) {
+      const y0 = y;
+      [y, z] = careca(x, y, z);
+      // A frente que subiu (perto do antigo bico do V) é alisada depois.
+      if (y - y0 > 0.012 && y0 > 0.8) alisar[i] = 1;
+    }
     const ax = Math.abs(x), lado = x < 0 ? -1 : 1;
     // Peso da manga: 0 no tronco, 1 na manga (passa suave pela cava).
     const w = y > 0.4 ? suave((ax - (interpolar(c.cava, y) - 0.05)) / 0.09) * suave((y - 0.4) / 0.08) : 0;
@@ -221,26 +332,68 @@ function deformarOversize(geoBase) {
     }
     P.setXYZ(i, nx, ny, nz);
   }
+  if (careca) alisarMalha(P, alisar, 8);
   P.needsUpdate = true;
   geo.computeVertexNormals();
   geo.computeBoundingBox();
   return geo;
 }
 
+// Alisa (média com os vizinhos) os vértices marcados. A malha não tem
+// índice: os vértices no mesmo lugar são o mesmo ponto.
+function alisarMalha(P, marcados, voltas) {
+  const n = P.count;
+  const id = new Int32Array(n);
+  const mapa = new Map();
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const k = Math.round(P.getX(i) * 1e5) + "," + Math.round(P.getY(i) * 1e5) + "," + Math.round(P.getZ(i) * 1e5);
+    let u = mapa.get(k);
+    if (u === undefined) { u = pts.length; mapa.set(k, u); pts.push([P.getX(i), P.getY(i), P.getZ(i)]); }
+    id[i] = u;
+  }
+  const m = pts.length;
+  const marc = new Uint8Array(m);
+  for (let i = 0; i < n; i++) if (marcados[i]) marc[id[i]] = 1;
+  const viz = Array.from({ length: m }, () => null);
+  for (let t = 0; t < n; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = id[t + k];
+      if (!marc[a]) continue;
+      const lista = viz[a] || (viz[a] = new Set());
+      lista.add(id[t + (k + 1) % 3]);
+      lista.add(id[t + (k + 2) % 3]);
+    }
+  }
+  for (let v = 0; v < voltas; v++) {
+    const novos = [];
+    for (let a = 0; a < m; a++) {
+      if (!marc[a] || !viz[a]) continue;
+      let sx = 0, sy = 0, sz = 0;
+      viz[a].forEach((b) => { sx += pts[b][0]; sy += pts[b][1]; sz += pts[b][2]; });
+      const q = viz[a].size;
+      novos.push([a, pts[a][0] * 0.5 + (sx / q) * 0.5, pts[a][1] * 0.5 + (sy / q) * 0.5, pts[a][2] * 0.5 + (sz / q) * 0.5]);
+    }
+    novos.forEach(([a, x, y, z]) => { pts[a] = [x, y, z]; });
+  }
+  for (let i = 0; i < n; i++) if (marc[id[i]]) P.setXYZ(i, ...pts[id[i]]);
+}
+
 const cacheModelosPorTipo = {};
-async function modelos(tipo) {
+async function modelos(tipo, molde) {
   if (!cacheModelos) {
     cacheModelos = carregarGlb(CAL.camisa.arquivo)
       .then((camisa) => ({ camisa: prepararCamisa(camisa) }))
       .catch((e) => { cacheModelos = null; throw e; });
   }
-  const t = modeloValido(tipo);
-  if (t === "golaV") return cacheModelos;
-  if (!cacheModelosPorTipo[t]) {
-    cacheModelosPorTipo[t] = cacheModelos.then((m) => ({ camisa: deformarOversize(m.camisa) }))
-      .catch((e) => { delete cacheModelosPorTipo[t]; throw e; });
+  const chave = chaveDoModelo(tipo, molde);
+  if (chave === chaveDoModelo("golaV")) return cacheModelos; // a malha como veio
+  if (!cacheModelosPorTipo[chave]) {
+    const forma = formaDoModelo(tipo, molde);
+    cacheModelosPorTipo[chave] = cacheModelos.then((m) => ({ camisa: deformarModelo(m.camisa, forma) }))
+      .catch((e) => { delete cacheModelosPorTipo[chave]; throw e; });
   }
-  return cacheModelosPorTipo[t];
+  return cacheModelosPorTipo[chave];
 }
 
 // ---------------- Materiais ----------------
@@ -268,7 +421,9 @@ function materiais(pecas, opcoes) {
     return alvo && alvo.canvas ? tecido({ map: texturaDe(alvo.canvas) }) : tecido({ color: 0xf3f3f3 });
   };
   const golaCor = (p.gola && p.gola.cor) || "#f3f3f3";
-  return [tex("frente"), tex("costas"), tex("mangaDir"), tex("mangaEsq"), tecido({ color: new THREE.Color(golaCor) })];
+  // Gola com estampa: a arte da tira do molde; sem ela, a cor.
+  const gola = p.gola && p.gola.canvas ? tecido({ map: texturaDe(p.gola.canvas) }) : tecido({ color: new THREE.Color(golaCor) });
+  return [tex("frente"), tex("costas"), tex("mangaDir"), tex("mangaEsq"), gola];
 }
 
 // ---------------- Cena ----------------
@@ -385,8 +540,8 @@ function materiaisDaRenderizacao(pecas, opcoes) {
   return matsEmUso.mats;
 }
 
-function cenaDaVista(vista, mod, tipo) {
-  const chave = vista + ":" + modeloValido(tipo);
+function cenaDaVista(vista, mod, chaveModelo) {
+  const chave = vista + ":" + chaveModelo;
   if (!cenasProntas[chave]) {
     const { cena, camera } = montar(vista, mod, []);
     const camisas = [];
@@ -400,9 +555,10 @@ function cenaDaVista(vista, mod, tipo) {
 async function renderizar(vista, pecas, opcoes) {
   if (!suportado()) throw new Error("Sem WebGL neste navegador.");
   const tipo = (opcoes && opcoes.modelo) || (pecas && pecas.modelo);
-  const mod = await modelos(tipo);
+  const molde = pecas && pecas.molde;
+  const mod = await modelos(tipo, molde);
   const mats = materiaisDaRenderizacao(pecas, opcoes);
-  const { cena, camera, camisas } = cenaDaVista(vista, mod, tipo);
+  const { cena, camera, camisas } = cenaDaVista(vista, mod, chaveDoModelo(tipo, molde));
   camisas.forEach((m) => { m.material = mats; });
   const r = renderer(1024, 1536);
   r.render(cena, camera);
@@ -421,8 +577,9 @@ function preparar() {
 async function visualizador(container, pecas, opcoes) {
   if (!suportado()) throw new Error("Sem WebGL neste navegador.");
   const op = opcoes || {};
-  let tipo = modeloValido(op.modelo || (pecas && pecas.modelo));
-  const mod = await modelos(tipo);
+  const tipoDe = (p) => modeloValido(op.modelo || (p && p.modelo));
+  let chave = chaveDoModelo(tipoDe(pecas), pecas && pecas.molde);
+  const mod = await modelos(tipoDe(pecas), pecas && pecas.molde);
   let mats = materiais(pecas, op);
   const cena = new THREE.Scene();
   cena.background = fundoBege();
@@ -495,10 +652,10 @@ async function visualizador(container, pecas, opcoes) {
   return {
     // Troca a arte da camiseta (o editor manda as peças novas a cada mudança).
     async atualizar(novas) {
-      const novoTipo = modeloValido(novas && novas.modelo);
-      if (novoTipo !== tipo) {
-        tipo = novoTipo;
-        const m = await modelos(tipo);
+      const novaChave = chaveDoModelo(tipoDe(novas), novas && novas.molde);
+      if (novaChave !== chave) {
+        chave = novaChave;
+        const m = await modelos(tipoDe(novas), novas && novas.molde);
         if (!ativo) return;
         obj.traverse((o) => { if (o.isMesh) o.geometry = m.camisa; });
       }

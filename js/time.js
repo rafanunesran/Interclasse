@@ -272,7 +272,7 @@ function renderizarGaleria() {
 // girar a camiseta em 3D. O three.js, os modelos e as texturas só são
 // baixados ao tocar no botão (js/mockup3d.js).
 
-const VERSAO_MOCKUP3D = "20261128d";
+const VERSAO_MOCKUP3D = "20261128e";
 let botao3d = null;
 
 // Texturas do 3D da oficial (versao "") ou de outra versão do time.
@@ -422,10 +422,12 @@ async function abrirVer3D() {
       ]);
       if (!M.suportado()) throw new Error("Este aparelho não consegue mostrar o 3D.");
       if (!cfg.driveScriptUrl) throw new Error("As imagens do 3D não estão disponíveis.");
-      const pecas = { gola: { cor: t.gola || "" }, modelo: ((timeAtual && timeAtual.producao) || {}).modelo3d || "" };
+      const pecas = { gola: { cor: t.gola || "" }, modelo: ((timeAtual && timeAtual.producao) || {}).modelo3d || "", molde: t.molde || null };
       await Promise.all(["frente", "costas", "mangaEsq", "mangaDir"].filter((id) => t[id]).map(async (id) => {
         pecas[id] = { canvas: await texturaDoDrive(cfg.driveScriptUrl, t[id]) };
       }));
+      // Estampa da gola (prévias publicadas depois desta mudança).
+      if (t.golaArte) pecas.gola.canvas = await texturaDoDrive(cfg.driveScriptUrl, t.golaArte).catch(() => null);
       if (!fundo.isConnected || minha !== vez) return;
       if (vivo) { vivo.destruir(); vivo = null; }
       vivo = await M.visualizador(palco, pecas);

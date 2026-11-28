@@ -1962,7 +1962,7 @@ async function pecasParaMockup(time, timeId, tam, amostra) {
   const prontas = await Promise.all(ids.map(async (id) => {
     const p = pecaEmSvg(time, timeId, id, tam, amostra, false, true);
     if (!p || !p.svg) return null;
-    const px = id === "frente" || id === "costas" ? 900 : 520;
+    const px = id === "frente" || id === "costas" ? 900 : id === "gola" ? 1400 : 520;
     const canvas = await pecaEmCanvas(p, px, true);
     const peca = { canvas, fundo: null, elementos: null, cor: id === "gola" ? corMedia(canvas) : "" };
     if (id !== "gola") {
@@ -1983,8 +1983,15 @@ async function pecasParaMockup(time, timeId, tam, amostra) {
     return [id, peca];
   }));
   prontas.forEach((x) => { if (x) saida[x[0]] = x[1]; });
-  // Modelo 3D da camiseta (gola V ou oversize), escolhido no editor.
+  // Modelo 3D da camiseta (gola V, careca ou oversize), escolhido no editor,
+  // nas proporções da faca cadastrada (frente e manga, no tamanho mostrado).
   saida.modelo = producaoDoTime(time).modelo3d || "";
+  const medida = (id) => {
+    const mo = (tam && moldeDaPecaNoTam(id, tam)) || (moldesConfig.pecas[id] || {})[moldesConfig.tamanhoBase];
+    return mo && mo.bbox ? EPS.tamanhoMmDoBbox(mo.bbox) : null;
+  };
+  const fr = medida("frente"), mg = medida("mangaDir") || medida("mangaEsq");
+  if (fr) saida.molde = { frente: { w: fr.w, h: fr.h }, manga: mg ? { w: mg.w, h: mg.h } : null };
   let foto = null;
   Object.defineProperty(saida, "prepararFoto", {
     enumerable: false,
@@ -2107,7 +2114,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261128d";
+const VERSAO_MOCKUP3D = "20261128e";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2182,10 +2189,14 @@ async function gerarPreviaVariante(timeV, timeId, tam, pref, nomeVersao) {
   }
   // Texturas das peças para o "Ver em 3D" da página do cliente.
   const texturas = { gola: (pecas.gola && pecas.gola.cor) || "" };
-  for (const id of ["frente", "costas", "mangaEsq", "mangaDir"]) {
+  // Medidas da faca: o 3D do cliente sai nas mesmas proporções.
+  if (pecas.molde) texturas.molde = pecas.molde;
+  for (const id of ["frente", "costas", "mangaEsq", "mangaDir", "gola"]) {
     if (!pecas[id] || !pecas[id].canvas) continue;
     const blob = await canvasEmJpeg(pecas[id].canvas);
-    texturas[id] = (await enviarArquivoDrive(driveScriptUrl, new File([blob], "textura-" + id + ".jpg", { type: "image/jpeg" }), pref)).fileId;
+    const fileId = (await enviarArquivoDrive(driveScriptUrl, new File([blob], "textura-" + id + ".jpg", { type: "image/jpeg" }), pref)).fileId;
+    // A gola guarda a cor (média) em `gola`; a estampa dela vai em `golaArte`.
+    texturas[id === "gola" ? "golaArte" : id] = fileId;
   }
   saida.texturas = texturas;
   return saida;
@@ -2896,7 +2907,7 @@ function desenharEditorLayout() {
           <div class="estudio-3d-slot"></div>
           <span class="estudio-3d-titulo">${icone("rotate-3d")} Prévia 3D <i class="estudio-3d-ao-vivo">ao vivo</i></span>
           <label class="estudio-3d-modelo" title="${modoTime() ? "Modelo da camiseta deste time (vale também na prévia do cliente)" : "Modelo da camiseta na prévia (cada time guarda o seu)"}">${icone("shirt")}
-            <select data-modelo3d aria-label="Modelo da camiseta">${[["golaV", "Gola V"], ["oversize", "Oversize"]].map(([v, t]) =>
+            <select data-modelo3d aria-label="Modelo da camiseta">${[["golaV", "Gola V"], ["careca", "Gola careca"], ["oversize", "Oversize"]].map(([v, t]) =>
               `<option value="${v}"${modelo3dNoEditor() === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
           <p class="estudio-3d-msg" aria-live="polite"></p>
           <div class="estudio-3d-barra" role="group" aria-label="Olhar a camiseta">${[["frente", "Frente"], ["costas", "Costas"], ["mangaDir", "Manga D"], ["mangaEsq", "Manga E"]].map(([v, t]) =>
