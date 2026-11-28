@@ -46,6 +46,9 @@ const CAL = {
   // abaixo do ombro da gola, com o meio a `frente` do centro do pescoço; a
   // frente estica a partir de `yBase`.
   careca: { meiaLargura: 0.11, fundo: 0.06, frente: 0.115, yBase: 0.55 },
+  // Proporções da faca para a qual a malha foi feita (frente: largura ÷
+  // altura; manga: altura da manga ÷ altura da frente).
+  facaReferencia: { frente: 0.69, manga: 0.28 },
   // Altura em que a camiseta "flutua" acima do chão (a sombra fica embaixo).
   flutua: 0.05
 };
@@ -70,14 +73,17 @@ function formaDoModelo(tipo, molde) {
   const f = { ...FORMAS[modeloValido(tipo)] };
   const fr = molde && molde.frente;
   if (fr && fr.w > 0 && fr.h > 0) {
-    // Largura/altura da frente: a do molde contra a da malha.
-    const r0 = (2 * c.meiaLargura) / c.topo;
-    f.largura = f.comprimento * Math.max(0.8, Math.min(1.6, fr.w / fr.h / r0));
+    // A malha foi feita para uma faca comum (frente ~0,69 de largura por
+    // altura; manga ~0,28 da altura da frente). A diferença da faca
+    // cadastrada vira largura E volume (a camiseta não fica só "gorda" de
+    // lado: parte vai para a profundidade).
+    const k = Math.max(0.8, Math.min(1.5, fr.w / fr.h / CAL.facaReferencia.frente));
+    // No oversize um pouco mais de folga, por causa do ombro caído.
+    f.largura = Math.pow(k, 0.6) * (modeloValido(tipo) === "oversize" ? 1.04 : 1);
+    f.profundidade = f.profundidade * Math.pow(k, 0.4);
     const mg = molde.manga;
     if (mg && mg.h > 0) {
-      const ombro = new THREE.Vector2(...c.manga.ombro), barra = new THREE.Vector2(...c.manga.barra);
-      const s0 = ombro.distanceTo(barra) / c.topo;
-      f.mangaComprimento = Math.max(0.7, Math.min(2.2, mg.h / fr.h / s0));
+      f.mangaComprimento = Math.max(0.7, Math.min(1.8, mg.h / fr.h / CAL.facaReferencia.manga));
     }
   }
   return f;
