@@ -25,7 +25,8 @@ const LIBS_PRODUCAO = {
   opentype: "https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.min.js",
   pako: "https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js",
   JSZip: "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
-  jspdf: "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"
+  jspdf: "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js",
+  ImageTracer: "https://cdn.jsdelivr.net/npm/imagetracerjs@1.2.6/imagetracer_v1.2.6.js"
 };
 const libsProducao = {};
 
@@ -1551,9 +1552,10 @@ function leitorDeBitmap(bytes) {
 
 // Miniatura (PNG pequeno) de uma arte enorme, sem abrir no <canvas>: lê o
 // arquivo em fluxo pulando pixels e desfaz o CMYK para mostrar na tela.
-async function miniaturaDaArte(bytes, info) {
+// `passoFixo`: 1 = na resolução inteira (ferramentas de imagem).
+async function miniaturaDaArte(bytes, info, passoFixo) {
   const pako = await carregarLib("pako");
-  const passo = Math.max(1, Math.ceil(Math.max(info.largura, info.altura) / 700));
+  const passo = passoFixo || Math.max(1, Math.ceil(Math.max(info.largura, info.altura) / 700));
   const r = await leitorDeBitmap(bytes).converterParaCmyk(bytes, { pako, passo, nivel: 1, pausa: esperarTela });
   const juntar = (lista) => {
     const tot = lista.reduce((s, p) => s + p.length, 0);
@@ -2105,7 +2107,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261128c";
+const VERSAO_MOCKUP3D = "20261128d";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2815,8 +2817,9 @@ function desenharEditorLayout() {
   const ferramenta = (tipo, ic, titulo) =>
     `<button type="button" class="ferramenta" data-add="${tipo}" title="${escAttr(titulo)}" aria-label="${escAttr(titulo)}">${icone(ic)}</button>`;
   const htmlEditor = `
-    <div class="estudio${vistaEditor !== "molde" ? " tela-cheia" : ""}">
+    <div class="estudio tela-cheia">
       <header class="estudio-topo">
+        <button type="button" class="estudio-voltar" data-l="voltar" title="${editorTravado ? "Voltar para a lista do time" : "Voltar para o início"}">${icone("arrow-left")} Voltar</button>
         <span class="estudio-titulo">${icone("palette")} ${layoutModo ? nomeTime : "Layout geral"}</span>
         ${editorTravado ? "" : `<label class="campo-inline">Editando
           <select data-l="modo"><option value="">Layout geral (todos os times)</option>
@@ -2835,7 +2838,6 @@ function desenharEditorLayout() {
         </span>
         <span id="layoutEstadoSalvar" class="estudio-salvo" aria-live="polite"></span>
         <button type="button" class="botao-acento" data-l="teste" title="Baixa esta peça (PDF ou EPS, como na última folha gerada) com o apelido e o número de teste">${icone("download")} Arquivo de teste</button>
-        ${vistaEditor !== "molde" ? `<button type="button" class="estudio-sair" data-vista-editor="molde" title="Sair da tela cheia (volta só para o molde)" aria-label="Sair da tela cheia">${icone("x")}</button>` : ""}
       </header>
       ${!layoutModo ? "" : `<p class="estudio-aviso${layoutVersao ? " goleiro" : ""}">${layoutAluno
         ? `${icone("shirt")} Editando só a camiseta de <strong>${escapeHtmlAdmin(rotuloCamiseta(alunoDoTime(modoTime(), layoutAluno)))}</strong> (${nomeTime}). O que mudar ou adicionar aqui vale só para ela; o resto segue ${versaoDoAlunoNoEditor() ? `a versão “${escapeHtmlAdmin(nomeVersaoDoTime(estadoTimes[modoTime()].time, versaoDoAlunoNoEditor()))}”` : "o time"}.`
@@ -2976,6 +2978,14 @@ function desenharEditorLayout() {
     layoutElSel = "";
     desenharEditorLayout();
   };
+  if (q('[data-l="voltar"]')) q('[data-l="voltar"]').onclick = () => {
+    // No pedido: a lista do time; na aba Artes: o início.
+    if (editorTravado && typeof trocarAbaTimeAdmin === "function") trocarAbaTimeAdmin("lista");
+    else {
+      const ini = document.querySelector('.aba[data-aba="inicial"]');
+      if (ini) ini.click();
+    }
+  };
   if (q('[data-l="prancha"]')) q('[data-l="prancha"]').onclick = () => {
     mostrarPrancha = !mostrarPrancha;
     gravarPrefEditor("prancha", mostrarPrancha ? "1" : "0");
@@ -3048,7 +3058,6 @@ function mudarVistaEditor(v) {
   vistaEditor = v;
   gravarPrefEditor("vista", v);
   if (!elEditorLayout) return;
-  // Dividido e 3D abrem em tela cheia: o editor é montado de novo.
   layoutZoom = 1;
   desenharEditorLayout();
   agendar3dEditor(0);
@@ -3553,6 +3562,7 @@ function moverElementoParaPeca(el, m, atual, it) {
     return novo;
   };
   const origem = layoutPeca;
+  let novoId = el.id;
   if (!layoutModo) {
     const lista = elementosDaPeca(origem);
     const i = lista.findIndex((e) => e.id === el.id);
@@ -3578,15 +3588,28 @@ function moverElementoParaPeca(el, m, atual, it) {
     if (!de.length && !layoutVersao) delete alvo.elementosExtras[origem];
     nivel.gravar();
   } else {
-    // Elemento do layout geral (ou do cliente) num time: só o ajuste daqui.
-    gravarCaixaLayout(el, m, atual);
-    renderizarPalcoLayout();
-    renderizarPainelLayout();
-    estadoSalvarLayout("Este elemento vem do layout geral: para levá-lo a outra peça, mude no layout geral.");
-    return;
+    // Elemento do layout geral (ou do cliente) aberto num time: some desta
+    // peça só neste time e entra na outra como elemento só do time, igual
+    // a ele (com o estilo próprio daqui).
+    const copia = levar(elementoNoEditor(el));
+    copia.id = novoIdLayout("e");
+    delete copia.oculto;
+    novoId = copia.id;
+    emLoteEditor(() => {
+      gravarAjusteTime(el.id, (a) => { a.oculto = true; });
+      const nivel = abrirNivelEditor();
+      if (!nivel) return;
+      const { prod, alvo } = nivel;
+      alvo.elementosExtras = alvo.elementosExtras || {};
+      if (!alvo.elementosExtras[destino]) {
+        alvo.elementosExtras[destino] = layoutVersao ? limparParaFirestore(((prod.elementosExtras || {})[destino]) || []) : [];
+      }
+      alvo.elementosExtras[destino].push(copia);
+      nivel.gravar();
+    }).then(() => desenharEditorLayout());
   }
   layoutPeca = destino;
-  layoutElSel = el.id;
+  layoutElSel = novoId;
   desenharEditorLayout();
   estadoSalvarLayout("Movido para " + nomePecaProducao(destino));
 }
@@ -5034,6 +5057,93 @@ async function escolherImagemDeElemento(progresso, arquivoDado) {
   }
 }
 
+// ---------------- Ferramentas de imagem (js/imagem-ferramentas.js) ----------------
+// Parte da caixa (mm) que a imagem ocupa: a caixa toda (esticada) ou a
+// imagem encaixada no meio, na proporção do arquivo.
+function areaDaImagemNaCaixa(el, c) {
+  if (EPS.imagemLivre(el)) return { x: c.x, y: c.y, w: c.w, h: c.h };
+  const prop = proporcaoDoArquivo(el.arquivo);
+  let w = c.w, h = c.w * prop;
+  if (h > c.h) { h = c.h; w = h / prop; }
+  return { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h };
+}
+
+function htmlFerramentasImagem(el, c) {
+  const a = el.arquivo || {};
+  if (a.formato === "eps") {
+    return `<p class="pix-ajuda">${icone("pen-tool")} Esta imagem já é vetorial (EPS). Recortar, meio-tom e ampliar valem para PNG e TIFF.</p>`;
+  }
+  if (!a.partes && !a.previaUrl) return "";
+  const area = areaDaImagemNaCaixa(el, c);
+  const dpi = a.larguraPx && area.w ? Math.round(a.larguraPx / (area.w / 25.4)) : 0;
+  const nivel = !dpi ? "" : dpi >= 300 ? "bom" : dpi >= 150 ? "medio" : "ruim";
+  return `<div class="ferr-img-botoes" role="group" aria-label="Ferramentas da imagem">${Object.keys(FerramentasImagem.TITULOS).map((k) =>
+    `<button type="button" class="secundario" data-ferr-img="${k}">${icone(FerramentasImagem.ICONES[k])} ${FerramentasImagem.TITULOS[k]}</button>`).join("")}</div>
+    ${dpi ? `<p class="pix-ajuda ferr-dpi ${nivel}">Resolução na peça: <strong>${dpi} dpi</strong>${nivel === "ruim" ? " — baixa para imprimir; use Ampliar ou Vetorizar" : nivel === "medio" ? " — dá para melhorar com Ampliar" : ""}</p>` : ""}
+    ${a.original ? `<div class="arte-botoes-el"><button type="button" class="secundario" data-ferr-original>${icone("undo-2")} Voltar ao original</button></div>` : ""}`;
+}
+
+// Caixa depois de recortar a imagem (frações `rec` da imagem), com o giro
+// e o espelho do elemento: a arte não muda de escala nem de lugar.
+function caixaRecortada(el, c, rec) {
+  const area = areaDaImagemNaCaixa(el, c);
+  const sub = { x: area.x + rec.x * area.w, y: area.y + rec.y * area.h, w: rec.w * area.w, h: rec.h * area.h };
+  let dx = sub.x + sub.w / 2 - (c.x + c.w / 2), dy = sub.y + sub.h / 2 - (c.y + c.h / 2);
+  if (el.espelharH) dx = -dx;
+  if (el.espelharV) dy = -dy;
+  const rad = ((Number(el.rotacao) || 0) * Math.PI) / 180;
+  const rx = dx * Math.cos(rad) - dy * Math.sin(rad), ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+  const cx = c.x + c.w / 2 + rx, cy = c.y + c.h / 2 + ry;
+  return { x: arred1(cx - sub.w / 2), y: arred1(cy - sub.h / 2), w: arred1(sub.w), h: arred1(sub.h) };
+}
+
+async function usarFerramentaImagem(qual, el, elT, c, m) {
+  if (!exigirDriveProducao()) return;
+  const a = elT.arquivo || {};
+  const area = areaDaImagemNaCaixa(elT, c);
+  const r = await FerramentasImagem.abrir(qual, { arquivo: a, caixaMm: { w: area.w, h: area.h }, nome: a.nomeArquivo || "imagem.png" });
+  if (!r) return;
+  // O arquivo de antes fica guardado (um só nível: o primeiro original).
+  const original = a.original || (() => { const o = limparParaFirestore(a); delete o.original; return o; })();
+  const novo = limparParaFirestore({ ...r.arquivo, original });
+  const rec = r.recorte;
+  await emLoteEditor(() => {
+    gravarEstiloElemento(el.id, "arquivo", novo, true);
+    if (!rec) return;
+    if (!layoutModo) {
+      // Layout geral: a posição base e as de cada tamanho.
+      el.caixa = caixaRecortada(elT, el.caixa, rec);
+      Object.keys(el.ajustes || {}).forEach((t) => { el.ajustes[t] = caixaRecortada(elT, el.ajustes[t], rec); });
+      salvarLayout();
+    } else if (ehExtra(el.id)) {
+      mudarExtra(el.id, (e) => {
+        e.caixa = caixaRecortada(elT, e.caixa, rec);
+        Object.keys(e.ajustes || {}).forEach((t) => { e.ajustes[t] = caixaRecortada(elT, e.ajustes[t], rec); });
+      });
+    } else {
+      gravarCaixaLayout(el, m, caixaRecortada(elT, c, rec));
+    }
+  });
+  renderizarPalcoLayout();
+  renderizarPainelLayout();
+  estadoSalvarLayout(FerramentasImagem.TITULOS[qual] + ": aplicado");
+}
+
+// Volta ao arquivo enviado antes das ferramentas; a caixa fica na largura
+// de agora, com a altura da proporção do original (pelo centro).
+async function voltarImagemOriginal(el, elT, c, m) {
+  const a = elT.arquivo || {};
+  if (!a.original) return;
+  const orig = a.original;
+  const h = EPS.imagemLivre(elT) ? c.h : c.w * proporcaoDoArquivo(orig);
+  await emLoteEditor(() => {
+    gravarEstiloElemento(el.id, "arquivo", orig, true);
+    gravarCaixaLayout(el, m, { x: c.x, y: c.y + (c.h - h) / 2, w: c.w, h });
+  });
+  renderizarPalcoLayout();
+  renderizarPainelLayout();
+}
+
 // Proporção (altura / largura) do arquivo de uma imagem própria.
 function proporcaoDoArquivo(a) {
   if (a && a.formato === "eps" && a.bbox) {
@@ -5439,7 +5549,8 @@ function renderizarPainelLayout() {
       ${ehCaixaImagem(el) ? `<label class="interruptor"><input type="checkbox" data-proporcao ${EPS.imagemLivre(elT) ? "" : "checked"} /> <span>Manter proporção</span></label>
         <p class="pix-ajuda">Desmarque para esticar na largura e na altura, cada uma no seu.</p>` : ""}
       ${elT.tipo === "imagem" ? `<p class="pix-ajuda">Arquivo: <strong>${escapeHtmlAdmin((elT.arquivo && elT.arquivo.nomeArquivo) || "—")}</strong>${elT.arquivo && elT.arquivo.formato ? ` (${escapeHtmlAdmin(elT.arquivo.formato.toUpperCase())})` : ""}</p>
-        <div class="arte-botoes-el"><button type="button" class="secundario" data-trocar-imagem>${icone("image")} Trocar imagem${layoutModo && !extra ? " " + ondeNoEditor() : ""}</button></div>` : ""}
+        <div class="arte-botoes-el"><button type="button" class="secundario" data-trocar-imagem>${icone("image")} Trocar imagem${layoutModo && !extra ? " " + ondeNoEditor() : ""}</button></div>
+        ${htmlFerramentasImagem(elT, c)}` : ""}
       <div class="arte-botoes-el">
         <button type="button" class="secundario" data-acao="centralizar">${icone("move-horizontal")} Centralizar na largura</button>
         ${edicaoCompleta && !m.ehBase && el.ajustes && el.ajustes[m.tam] ? '<button type="button" class="secundario" data-acao="semAjusteTam">' + icone("undo-2") + ' Voltar ao proporcional</button>' : ""}
@@ -5606,6 +5717,11 @@ function renderizarPainelLayout() {
       if (arquivo) gravarEstiloElemento(el.id, "arquivo", arquivo);
     };
   }
+  box.querySelectorAll("[data-ferr-img]").forEach((b) => {
+    b.onclick = () => usarFerramentaImagem(b.dataset.ferrImg, el, elementoNoEditor(el), c, m);
+  });
+  const btOriginal = box.querySelector("[data-ferr-original]");
+  if (btOriginal) btOriginal.onclick = () => voltarImagemOriginal(el, elementoNoEditor(el), c, m);
   const chkProp = box.querySelector("[data-proporcao]");
   if (chkProp) chkProp.onchange = () => gravarEstilo("livre", !chkProp.checked);
   box.querySelectorAll("[data-cx]").forEach((inp) => {
