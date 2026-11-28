@@ -101,6 +101,21 @@ function ehCaixaImagem(el) {
   return el.tipo === "brasao" || el.tipo === "logo" || el.tipo === "detalhe" || el.tipo === "imagem";
 }
 
+// Texto (nome, número, textos da etiqueta): o que não é imagem nem forma.
+function ehTextoLayout(el) {
+  return !ehCaixaImagem(el) && el.tipo !== "forma";
+}
+
+// Forma no SVG (mm × s): preenchida (com contorno e sombra, como o texto)
+// ou só a linha.
+function svgDaForma(el, c, s, semGiro) {
+  const l = EPS.comandosDaForma(el, { w: c.w, h: c.h }, { semGiro });
+  if (el.soContorno) {
+    return `<path d="${caminhoSvg(l.comandos, s)}" fill="none" stroke="${cmykParaCss(el.corCmyk)}" stroke-width="${(Math.max(0.1, Number(el.linhaMm) || 2) * s).toFixed(2)}" stroke-linejoin="round" />`;
+  }
+  return svgDoTexto(l.comandos, { ...el, contorno2Mm: 0 }, s);
+}
+
 // Miniatura (url) de uma caixa de imagem para um time e uma peça.
 function imagemDaCaixa(el, prod, pecaId) {
   if (el.tipo === "logo") return logoEmpresa && logoEmpresa.previaUrl;
@@ -911,7 +926,7 @@ function requisitosProducao(time) {
   return [
     { id: "artes", rotulo: cor && !nArtes ? "Cor base" : "Artes das peças", necessario: true, tem: nArtes > 0 || cor,
       detalhe: cor ? (nArtes ? `cor base + ${nArtes} arte(s)` : "") : `${nArtes} enviada(s)` },
-    { id: "fonte", rotulo: "Fonte", necessario: usa((e) => !ehCaixaImagem(e)), tem: !!p.fonte && ativo("fonte") },
+    { id: "fonte", rotulo: "Fonte", necessario: usa((e) => ehTextoLayout(e)), tem: !!p.fonte && ativo("fonte") },
     { id: "brasao", rotulo: "Brasão", necessario: usa((e) => e.tipo === "brasao"), tem: !!p.brasao && ativo("brasao") },
     { id: "detalhe", rotulo: "Detalhe da manga", necessario: usa((e) => e.tipo === "detalhe"), tem: !!p.detalheManga && ativo("detalhe") }
   ];
@@ -924,7 +939,7 @@ function pendenciasProducao(time) {
   const falta = [];
   const temArte = temCorBase(p) || PECAS_PRODUCAO.some((x) => p.pecas && p.pecas[x.id] && EPS.slotAtivo(p, "arte:" + x.id));
   if (!temArte) falta.push("arte das peças (ou a cor base)");
-  const usaTexto = usaNoTime(time, (e) => !ehCaixaImagem(e));
+  const usaTexto = usaNoTime(time, (e) => ehTextoLayout(e));
   const usaBrasao = usaNoTime(time, (e) => e.tipo === "brasao");
   if (usaTexto && !p.fonte) falta.push("fonte");
   if (usaBrasao && !p.brasao) falta.push("brasão");
@@ -1776,6 +1791,10 @@ function pecaEmSvg(time, timeId, pecaId, tam, amostra, comMolde, semRecorte, soA
       }
       return;
     }
+    if (el.tipo === "forma") {
+      partes.push(`<g transform="translate(${n(c.x)} ${n(c.y)})">${svgDaForma(el, c, 1)}</g>`);
+      return;
+    }
     if (fonte) {
       const l = EPS.textoDoElemento(fonte, EPS.textoDoCampo(el, amostra), { w: c.w, h: c.h }, el);
       if (!l.comandos.length) return;
@@ -2086,7 +2105,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261128a";
+const VERSAO_MOCKUP3D = "20261128b";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2827,6 +2846,9 @@ function desenharEditorLayout() {
       <div class="estudio-corpo vista-${vistaEditor}">
         <div class="estudio-canvas">
           ${`<div class="estudio-ferramentas" role="toolbar" aria-label="${layoutModo ? "Adicionar só neste time" : "Adicionar à peça"}">
+            <button type="button" class="ferramenta" data-ferramenta="selecionar" title="Selecionar (V)" aria-label="Selecionar">${icone("mouse-pointer-2")}</button>
+            <button type="button" class="ferramenta" data-ferramenta="mao" title="Mão: arrastar a tela (H, ou segure Espaço)" aria-label="Mão">${icone("hand")}</button>
+            <span class="ferramenta-divisor"></span>
             ${layoutPeca === "etiquetaTam" ? `
             ${ferramenta("tamanho", "shirt", "Adicionar o tamanho da camiseta")}
             ${ferramenta("time", "users", "Adicionar o nome do time")}
@@ -2839,9 +2861,18 @@ function desenharEditorLayout() {
             ${ferramenta("brasao", "shield", "Adicionar brasão do time")}
             ${ferramenta("logo", "tag", "Adicionar logo da empresa")}
             ${ferramenta("detalhe", "waves", "Adicionar detalhe da manga")}
-            ${ferramenta("imagem", "image", "Adicionar imagem própria (TIFF CMYK, PNG 600 dpi ou EPS): patrocinador, selo, desenho…")}`}
+            ${ferramenta("imagem", "image", "Adicionar imagem própria (TIFF CMYK, PNG 600 dpi ou EPS): patrocinador, selo, desenho… Também dá para soltar o arquivo no desenho ou colar com Ctrl+V")}`}
+            <div class="ferramenta-grupo">
+              <button type="button" class="ferramenta" data-ferramenta="forma" title="Formas (U): escolha e arraste no molde para desenhar" aria-label="Formas">${icone("shapes")}</button>
+              <div class="menu-formas" role="menu">${Object.entries(EPS.FORMAS).map(([v, t]) =>
+                `<button type="button" role="menuitem" data-forma="${v}" title="${escAttr(t)}" aria-label="${escAttr(t)}">${icone(ICONE_FORMA[v])}</button>`).join("")}</div>
+            </div>
+            <span class="ferramenta-divisor"></span>
+            <div class="ferramenta-unidades" role="group" aria-label="Unidade">${Object.keys(UNIDADES).map((u) =>
+              `<button type="button" data-unidade="${u}" title="Medidas em ${UNIDADES[u].nome}">${UNIDADES[u].rot}</button>`).join("")}</div>
           </div>`}
           <p class="estudio-peca-rotulo">${escapeHtmlAdmin(nomePecaProducao(layoutPeca))}${tam ? ` · ${escapeHtmlAdmin(tam)}${tam === moldesConfig.tamanhoBase ? " (base)" : ""}` : ""}</p>
+          <span class="estudio-status" aria-live="off"></span>
           <div class="arte-palco-wrap estudio-palco-fundo"><div class="palco-reguas"><svg class="regua regua-h" aria-hidden="true"></svg><svg class="regua regua-v" aria-hidden="true"></svg><div id="layoutPalco" class="arte-palco"></div></div></div>
           <div class="estudio-rodape">
             <nav class="estudio-pecas" role="tablist" aria-label="Peça da camiseta">${PECAS_EDITOR.map((p) =>
@@ -2869,7 +2900,7 @@ function desenharEditorLayout() {
         </div>
         <aside class="arte-painel estudio-painel" id="layoutPainel"></aside>
       </div>
-      <p class="estudio-dica">Arraste para mover · <kbd>Shift</kbd>+clique ou arraste no fundo para selecionar vários · <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> movem 1 mm (<kbd>Shift</kbd>: 10 mm) · <kbd>Ctrl</kbd>+rodinha: zoom · <kbd>?</kbd> todos os atalhos</p>
+      <p class="estudio-dica">Rodinha: zoom · <kbd>Espaço</kbd>+arrastar ou botão direito: mover a tela · duplo clique: ajustar · <kbd>Ctrl</kbd> ao arrastar: sem ímã · <kbd>Alt</kbd>+arrastar: copia · <kbd>Shift</kbd>+clique: vários · <kbd>?</kbd> todos os atalhos</p>
     </div>`;
   // Nada mudou em volta do desenho (o caso comum quando chega uma
   // atualização do Firestore): refaz só o palco e o painel.
@@ -2926,12 +2957,14 @@ function desenharEditorLayout() {
     if (ev.offsetX > palcoFundo.clientWidth || ev.offsetY > palcoFundo.clientHeight) return;
     selecionarPorLaco(ev, palcoFundo);
   });
-  // Ctrl+rodinha (ou pinça no touchpad): zoom no ponto do mouse.
+  // Rodinha (ou pinça no touchpad): zoom no ponto do mouse, como no
+  // BlankBuilder. Shift+rodinha rola para o lado.
   palcoFundo.addEventListener("wheel", (ev) => {
-    if (!ev.ctrlKey && !ev.metaKey) return;
+    if (ev.shiftKey && !ev.ctrlKey) return;
     ev.preventDefault();
-    mudarZoomLayout(layoutZoom * Math.exp(-ev.deltaY * 0.0025), ev);
+    mudarZoomLayout(layoutZoom * Math.exp(-ev.deltaY * (ev.ctrlKey || ev.metaKey ? 0.006 : 0.0018)), ev);
   }, { passive: false });
+  ligarNavegacaoPalco(palcoFundo);
 
   const q = (s) => elEditorLayout.querySelector(s);
   if (q('[data-l="modo"]')) q('[data-l="modo"]').onchange = (ev) => {
@@ -2952,6 +2985,14 @@ function desenharEditorLayout() {
     inp.oninput = () => { amostraLayout[inp.dataset.amostra] = inp.value; renderizarPalcoLayout(); };
   });
   elEditorLayout.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => adicionarElementoLayout(b.dataset.add)));
+  elEditorLayout.querySelectorAll("[data-ferramenta]").forEach((b) => {
+    b.onclick = () => escolherFerramenta(b.dataset.ferramenta === ferramentaEditor && b.dataset.ferramenta !== "selecionar" ? "selecionar" : b.dataset.ferramenta);
+  });
+  elEditorLayout.querySelectorAll("[data-forma]").forEach((b) => {
+    b.onclick = () => { formaEscolhida = b.dataset.forma; gravarPrefEditor("forma", formaEscolhida); escolherFerramenta("forma"); };
+  });
+  elEditorLayout.querySelectorAll("[data-unidade]").forEach((b) => (b.onclick = () => mudarUnidadeEditor(b.dataset.unidade)));
+  atualizarFerramentasUI();
   q('[data-l="teste"]').onclick = baixarEpsDeTesteLayout;
   q('[data-l="atalhos"]').onclick = mostrarAtalhosEditor;
   ligarVista3dEditor();
@@ -3100,6 +3141,202 @@ async function atualizar3dEditor() {
   }
 }
 
+// ---------------- Ferramentas do palco (como no BlankBuilder) ----------------
+// Selecionar (V), Mão (H ou Espaço segurado), Formas (U). Rodinha = zoom,
+// botão direito/do meio ou Espaço = mover a tela, duplo clique = ajustar.
+let ferramentaEditor = "selecionar"; // "selecionar" | "mao" | "forma"
+let formaEscolhida = lerPrefEditor("forma", "retangulo");
+let espacoApertado = false;
+const ICONE_FORMA = { retangulo: "square", elipse: "circle", triangulo: "triangle", losango: "diamond", estrela: "star", hexagono: "hexagon" };
+
+// Unidades das medidas no painel, na régua e na seleção. Por dentro é tudo mm.
+const UNIDADES = {
+  mm: { f: 1, casas: 1, passo: 0.5, rot: "mm", nome: "milímetros" },
+  cm: { f: 10, casas: 2, passo: 0.1, rot: "cm", nome: "centímetros" },
+  pol: { f: 25.4, casas: 2, passo: 0.05, rot: "pol", nome: "polegadas" }
+};
+let unidadeEditor = UNIDADES[lerPrefEditor("unidade", "mm")] ? lerPrefEditor("unidade", "mm") : "mm";
+const unidade = () => UNIDADES[unidadeEditor] || UNIDADES.mm;
+const emUnidade = (mm) => (Number(mm) / unidade().f).toFixed(unidade().casas);
+const deUnidade = (v) => Number(v) * unidade().f;
+const medidaTxt = (mm) => emUnidade(mm).replace(".", ",");
+const medidasTxt = (w, h) => `${medidaTxt(w)} × ${medidaTxt(h)} ${unidade().rot}`;
+
+function mudarUnidadeEditor(u) {
+  if (!UNIDADES[u]) return;
+  unidadeEditor = u;
+  gravarPrefEditor("unidade", u);
+  atualizarFerramentasUI();
+  renderizarPalcoLayout();
+  renderizarPainelLayout();
+}
+
+function escolherFerramenta(f) {
+  ferramentaEditor = f;
+  atualizarFerramentasUI();
+  if (f === "forma") estadoSalvarLayout(`${EPS.FORMAS[formaEscolhida] || "Forma"}: arraste no molde para desenhar (Shift: proporção igual · Esc cancela)`);
+}
+
+function atualizarFerramentasUI() {
+  if (!elEditorLayout) return;
+  elEditorLayout.querySelectorAll("[data-ferramenta]").forEach((b) => b.classList.toggle("ativo", b.dataset.ferramenta === ferramentaEditor));
+  elEditorLayout.querySelectorAll("[data-forma]").forEach((b) => b.classList.toggle("ativo", b.dataset.forma === formaEscolhida));
+  const botaoForma = elEditorLayout.querySelector('[data-ferramenta="forma"]');
+  if (botaoForma) botaoForma.innerHTML = icone(ferramentaEditor === "forma" ? ICONE_FORMA[formaEscolhida] : "shapes");
+  elEditorLayout.querySelectorAll("[data-unidade]").forEach((b) => b.classList.toggle("ativo", b.dataset.unidade === unidadeEditor));
+  const fundo = elEditorLayout.querySelector(".estudio-palco-fundo");
+  if (fundo) {
+    fundo.classList.toggle("modo-mao", ferramentaEditor === "mao" || espacoApertado);
+    fundo.classList.toggle("modo-forma", ferramentaEditor === "forma" && !espacoApertado);
+  }
+}
+
+// Ponto (mm do molde mostrado) embaixo do ponteiro.
+function pontoMmNoPalco(ev, m) {
+  const palco = document.getElementById("layoutPalco");
+  if (!palco || !m) return null;
+  const r = palco.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) / m.s, y: (ev.clientY - r.top) / m.s };
+}
+
+function ligarNavegacaoPalco(fundo) {
+  // Antes dos elementos (captura): mover a tela e desenhar forma valem em
+  // cima de qualquer coisa.
+  fundo.addEventListener("pointerdown", (ev) => {
+    if (contaGotasAlvo) return;
+    const mover = ev.button === 1 || ev.button === 2 || (ev.button === 0 && (ferramentaEditor === "mao" || espacoApertado));
+    if (mover) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      arrastarTela(ev, fundo);
+    } else if (ev.button === 0 && ferramentaEditor === "forma") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      desenharFormaNoPalco(ev, fundo);
+    }
+  }, true);
+  fundo.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  fundo.addEventListener("dblclick", (ev) => {
+    if (ev.target.closest(".arte-el") || ferramentaEditor !== "selecionar") return;
+    mudarZoomLayout(1);
+  });
+  // Posição do ponteiro na barra de status.
+  const status = elEditorLayout.querySelector(".estudio-status");
+  fundo.addEventListener("pointermove", (ev) => {
+    if (!status) return;
+    const m = medidasLayout();
+    const p = pontoMmNoPalco(ev, m);
+    if (!p) return;
+    const dentro = p.x >= 0 && p.y >= 0 && p.x <= m.dim.w && p.y <= m.dim.h;
+    status.textContent = dentro ? `x ${medidaTxt(p.x)} · y ${medidaTxt(p.y)} ${unidade().rot}` : "";
+  });
+  fundo.addEventListener("pointerleave", () => { if (status) status.textContent = ""; });
+  // Soltar um arquivo de imagem no desenho: entra onde caiu.
+  fundo.addEventListener("dragover", (ev) => {
+    if (![...(ev.dataTransfer && ev.dataTransfer.types) || []].includes("Files")) return;
+    ev.preventDefault();
+    fundo.classList.add("soltando-arquivo");
+  });
+  fundo.addEventListener("dragleave", () => fundo.classList.remove("soltando-arquivo"));
+  fundo.addEventListener("drop", (ev) => {
+    const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    fundo.classList.remove("soltando-arquivo");
+    if (!f) return;
+    ev.preventDefault();
+    adicionarImagemLayout(f, pontoMmNoPalco(ev, medidasLayout()));
+  });
+}
+
+function arrastarTela(ev, fundo) {
+  const x0 = ev.clientX, y0 = ev.clientY, sl = fundo.scrollLeft, st = fundo.scrollTop;
+  fundo.setPointerCapture(ev.pointerId);
+  fundo.classList.add("arrastando-tela");
+  const mover = (e) => {
+    fundo.scrollLeft = sl - (e.clientX - x0);
+    fundo.scrollTop = st - (e.clientY - y0);
+  };
+  const soltar = () => {
+    fundo.classList.remove("arrastando-tela");
+    fundo.removeEventListener("pointermove", mover);
+    fundo.removeEventListener("pointerup", soltar);
+    fundo.removeEventListener("pointercancel", soltar);
+  };
+  fundo.addEventListener("pointermove", mover);
+  fundo.addEventListener("pointerup", soltar);
+  fundo.addEventListener("pointercancel", soltar);
+}
+
+// Ferramenta Formas: arrastar no molde desenha a caixa (Shift: igual nos
+// dois lados). Um clique sem arrastar põe uma de 60 mm ali.
+function desenharFormaNoPalco(ev, fundo) {
+  const m = medidasLayout();
+  const palco = document.getElementById("layoutPalco");
+  const p0 = pontoMmNoPalco(ev, m);
+  if (!m || !palco || !p0) return;
+  const forma = formaEscolhida;
+  const fantasma = document.createElement("div");
+  fantasma.className = "desenho-forma";
+  palco.appendChild(fantasma);
+  let caixa = null;
+  fundo.setPointerCapture(ev.pointerId);
+  const mover = (e) => {
+    const p1 = pontoMmNoPalco(e, m);
+    let w = p1.x - p0.x, h = p1.y - p0.y;
+    if (e.shiftKey) { const l = Math.max(Math.abs(w), Math.abs(h)); w = Math.sign(w || 1) * l; h = Math.sign(h || 1) * l; }
+    caixa = { x: Math.min(p0.x, p0.x + w), y: Math.min(p0.y, p0.y + h), w: Math.abs(w), h: Math.abs(h) };
+    Object.assign(fantasma.style, { left: caixa.x * m.s + "px", top: caixa.y * m.s + "px", width: caixa.w * m.s + "px", height: caixa.h * m.s + "px" });
+    fantasma.innerHTML = `<svg width="${caixa.w * m.s}" height="${caixa.h * m.s}" overflow="visible">${svgDaForma({ forma, corCmyk: [0, 0, 0, 100] }, caixa, m.s, true)}</svg>`;
+    mostrarMedidaSelecao(caixa, 0, m.s);
+  };
+  const soltar = () => {
+    fundo.removeEventListener("pointermove", mover);
+    fundo.removeEventListener("pointerup", soltar);
+    fundo.removeEventListener("pointercancel", soltar);
+    fantasma.remove();
+    if (!caixa || (caixa.w < 3 && caixa.h < 3)) caixa = { x: p0.x - 30, y: p0.y - 30, w: 60, h: 60 };
+    caixa.w = Math.max(2, caixa.w);
+    caixa.h = Math.max(2, caixa.h);
+    escolherFerramenta("selecionar");
+    adicionarFormaLayout(forma, caixa, m);
+  };
+  fundo.addEventListener("pointermove", mover);
+  fundo.addEventListener("pointerup", soltar);
+  fundo.addEventListener("pointercancel", soltar);
+}
+
+// Caixa do molde mostrado (mm) → caixa no tamanho base (onde o elemento mora).
+function caixaParaBase(c, m) {
+  const sx = m.base.w / m.dim.w, sy = m.base.h / m.dim.h;
+  return { x: arred1(c.x * sx), y: arred1(c.y * sy), w: arred1(c.w * sx), h: arred1(c.h * sy) };
+}
+
+function adicionarFormaLayout(forma, caixa, m) {
+  const el = {
+    id: novoIdLayout("e"), tipo: "forma", forma, caixa: caixaParaBase(caixa, m),
+    corCmyk: [0, 0, 0, 100], contornoMm: 0, contornoCmyk: [0, 0, 0, 0]
+  };
+  layoutElSel = el.id;
+  if (layoutModo) {
+    mudarExtrasTime((lista) => lista.push(el)).then(() => desenharEditorLayout());
+    return;
+  }
+  elementosDaPeca(layoutPeca).push(el);
+  salvarLayout(true);
+  desenharEditorLayout();
+}
+
+// "Posicionar em": lugares prontos de cada peça (centro da caixa, em
+// fração do molde). Peito esquerdo = de quem veste (à direita no molde).
+const LUGARES_PECA = {
+  frente: [["Peito (centro)", 0.5, 0.3], ["Escudo (peito esq.)", 0.7, 0.26], ["Peito dir.", 0.3, 0.26], ["Centro", 0.5, 0.5], ["Barra", 0.5, 0.86]],
+  costas: [["Nuca", 0.5, 0.08], ["Nome (topo)", 0.5, 0.2], ["Número (centro)", 0.5, 0.42], ["Barra", 0.5, 0.86]],
+  mangaEsq: [["Centro da manga", 0.5, 0.55], ["Perto da barra", 0.5, 0.78]],
+  mangaDir: [["Centro da manga", 0.5, 0.55], ["Perto da barra", 0.5, 0.78]]
+};
+function lugaresDaPeca(pecaId) {
+  return LUGARES_PECA[pecaId] || [["Centro", 0.5, 0.5], ["Topo", 0.5, 0.2], ["Base", 0.5, 0.8]];
+}
+
 // Medidas do molde mostrado e do molde base (mm) e a escala do palco.
 function medidasLayout() {
   const tam = tamanhoDoEditor();
@@ -3220,6 +3457,7 @@ function iconeElementoLayout(el) {
   if (el.tipo === "logo") return icone("tag");
   if (el.tipo === "detalhe") return icone("waves");
   if (el.tipo === "imagem") return icone("image");
+  if (el.tipo === "forma") return icone(ICONE_FORMA[el.forma] || "square");
   if (el.tipo === "numero") return icone("hash");
   if (el.campo === "tamanho") return icone("shirt");
   if (el.campo === "time") return icone("users");
@@ -3232,6 +3470,7 @@ function rotuloElementoLayout(el) {
   if (el.tipo === "logo") return "Logo da empresa";
   if (el.tipo === "detalhe") return "Detalhe da manga";
   if (el.tipo === "imagem") return "Imagem: " + ((el.arquivo && el.arquivo.nomeArquivo) || "(sem arquivo)");
+  if (el.tipo === "forma") return "Forma: " + (EPS.FORMAS[el.forma] || "Retângulo");
   if (el.tipo === "numero") return "Número";
   if (el.campo === "tamanho") return "Tamanho";
   if (el.campo === "time") return "Nome do time";
@@ -3321,6 +3560,8 @@ function renderizarPalcoLayout() {
       div.innerHTML = url
         ? `<img src="${escAttr(urlPreviaGrande(url))}" alt="" draggable="false" style="object-fit:${EPS.imagemLivre(el) ? "fill" : "contain"}" />`
         : `<span class="arte-el-rotulo">${el.tipo === "logo" ? "Logo<br>(envie em Configurações)" : el.tipo === "detalhe" ? "Detalhe da manga" : el.tipo === "imagem" ? "Imagem" : "Brasão"}</span>`;
+    } else if (el.tipo === "forma") {
+      div.innerHTML = `<svg class="arte-el-svg" width="${c.w * s}" height="${c.h * s}" overflow="visible">${svgDaForma(el, c, s, true)}</svg>`;
     } else if (fonte) {
       div.innerHTML = svgTextoNoPalco(el, c, s, fonte, amostraComTam(amostraLayout, m.tam, time), el.id === layoutElSel);
     } else {
@@ -3334,9 +3575,23 @@ function renderizarPalcoLayout() {
       if (alvoEsp && (el.espelharH || el.espelharV)) alvoEsp.style.transform = `scale(${el.espelharH ? -1 : 1}, ${el.espelharV ? -1 : 1})`;
     }
     if (el.travado) div.classList.add("travado");
-    const alca = document.createElement("span");
-    alca.className = "arte-el-alca";
-    div.appendChild(alca);
+    // Girar: logo fora de cada canto (como no BlankBuilder) ou pela bolinha.
+    ["nw", "ne", "sw", "se"].forEach((canto) => {
+      const z = document.createElement("span");
+      z.className = "arte-el-giro-canto giro-" + canto;
+      z.dataset.giroCanto = canto;
+      z.title = "Arraste para girar (Shift: de 15 em 15°)";
+      div.appendChild(z);
+    });
+    // Cantos: escalam por igual (Shift: livre), o canto oposto fica parado.
+    let alca = null;
+    ["nw", "ne", "sw", "se"].forEach((canto) => {
+      const a = document.createElement("span");
+      a.className = "arte-el-alca canto-" + canto;
+      a.dataset.canto = canto;
+      div.appendChild(a);
+      if (canto === "se") alca = a;
+    });
     const alcaGiro = document.createElement("span");
     alcaGiro.className = "arte-el-giro";
     alcaGiro.title = "Girar (Shift: de 15 em 15°)";
@@ -3352,8 +3607,27 @@ function renderizarPalcoLayout() {
     posicionarLados(div, el, c, s, amostraComTam(amostraLayout, m.tam, time));
     ligarArrasteLayout(div, alca, elGeral, alcaGiro);
     palco.appendChild(div);
+    if (el.id === layoutElSel && selVarios.length <= 1) mostrarMedidaSelecao(c, Number(el.rotacao) || 0, m.s);
   });
   agendar3dEditor();
+}
+
+// Medida da seleção embaixo dela (ex.: "26,0 × 13,7 cm"), como no BlankBuilder.
+function mostrarMedidaSelecao(c, graus, s, texto) {
+  const palco = document.getElementById("layoutPalco");
+  if (!palco) return;
+  let b = palco.querySelector(".medida-selecao");
+  if (!c) { if (b) b.remove(); return; }
+  if (!b) {
+    b = document.createElement("div");
+    b.className = "medida-selecao";
+    palco.appendChild(b);
+  }
+  const r = (graus * Math.PI) / 180;
+  const meiaAltura = (Math.abs(c.w * Math.sin(r)) + Math.abs(c.h * Math.cos(r))) / 2;
+  b.style.left = (c.x + c.w / 2) * s + "px";
+  b.style.top = ((c.y + c.h / 2 + meiaAltura) * s + 10) + "px";
+  b.textContent = texto || medidasTxt(c.w, c.h);
 }
 
 // Setas do teclado: movem o elemento selecionado 1 mm (Shift: 10 mm). O
@@ -3391,8 +3665,9 @@ function empurrarSelecionado(dx, dy) {
   const prim = e.caixas.find((x) => x.id === layoutElSel) || e.caixas[0];
   const campoX = elEditorLayout.querySelector('[data-cx="x"]');
   const campoY = elEditorLayout.querySelector('[data-cx="y"]');
-  if (campoX) campoX.value = prim.c.x.toFixed(1);
-  if (campoY) campoY.value = prim.c.y.toFixed(1);
+  if (campoX) campoX.value = emUnidade(prim.c.x);
+  if (campoY) campoY.value = emUnidade(prim.c.y);
+  if (e.caixas.length === 1) mostrarMedidaSelecao(prim.c, Number(elementoNoEditor(elementosNoEditor().find((x) => x.id === prim.id) || {}).rotacao) || 0, m.s);
   clearTimeout(e.timer);
   e.timer = setTimeout(e.gravar, 450);
 }
@@ -3499,12 +3774,12 @@ function excluirSelecionados() {
     .then(() => { estadoSalvarLayout(`${els.length} elementos ${layoutModo ? "excluídos/ocultos" : "excluídos"} — Ctrl+Z desfaz`); desenharEditorLayout(); });
 }
 
-function duplicarSelecionados(lista) {
+function duplicarSelecionados(lista, deslocar) {
   const els = lista || elementosSelecionados();
   if (!els.length) return;
-  if (els.length === 1) { duplicarElementoLayout(els[0]); return; }
+  if (els.length === 1) { duplicarElementoLayout(els[0], deslocar); return; }
   const novos = [];
-  emLoteEditor(() => els.forEach((e) => novos.push(duplicarElementoLayout(e, undefined, true))))
+  emLoteEditor(() => els.forEach((e) => novos.push(duplicarElementoLayout(e, deslocar, true))))
     .then(() => { definirSelecao(novos.filter(Boolean)); desenharEditorLayout(); });
 }
 
@@ -3568,7 +3843,7 @@ function selecionarPorLaco(ev, fundo) {
 // o ponto embaixo do mouse fica parado.
 let zoomPendente = null;
 function mudarZoomLayout(novo, ev) {
-  const z = Math.min(4, Math.max(0.25, novo));
+  const z = Math.min(8, Math.max(0.25, novo));
   if (!zoomPendente) {
     const palco = document.getElementById("layoutPalco");
     const fundo = palco && palco.closest(".estudio-palco-fundo");
@@ -3596,11 +3871,14 @@ function mostrarAtalhosEditor() {
   const linhas = [
     ["Clique", "Seleciona"], ["Shift + clique", "Põe ou tira da seleção"], ["Arrastar no fundo", "Seleciona vários (laço)"],
     ["Ctrl + A", "Seleciona tudo da peça"], ["Esc", "Solta a seleção"],
-    ["← ↑ → ↓", "Move 1 mm (Shift: 10 mm)"], ["Alt ao arrastar", "Sem guias magnéticas"],
+    ["← ↑ → ↓", "Move 1 mm (Shift: 10 mm)"], ["Ctrl ao arrastar", "Sem guias magnéticas (ímã)"], ["Alt + arrastar", "Copia (a cópia fica onde soltar)"],
+    ["Canto da caixa", "Escala por igual (Shift: livre)"], ["Logo fora do canto", "Gira (gruda em 0/90°; Shift: 15 em 15°)"],
+    ["V / H / U", "Selecionar / Mão / Formas"], ["Espaço + arrastar", "Move a tela (ou botão direito)"],
+    ["Rodinha", "Zoom no ponto do mouse"], ["Duplo clique no fundo", "Ajusta à tela"], ["Ctrl + V", "Cola uma imagem copiada"],
     ["Ctrl + Z / Ctrl + Y", "Desfaz / refaz"], ["Ctrl + C / Ctrl + V", "Copia / cola"], ["Ctrl + D", "Duplica"],
     ["Delete", "Exclui (no time: oculta)"], ["] / [", "Uma camada para frente / para trás"],
     ["Ctrl + ] / Ctrl + [", "Para a frente de tudo / para trás de tudo"], ["Ctrl + Shift + L", "Trava ou destrava"],
-    ["Ctrl + rodinha", "Zoom no ponto do mouse"], ["+ / − / 0", "Aumenta / diminui / ajusta à tela"]
+    ["+ / − / 0", "Aumenta / diminui / ajusta à tela"]
   ];
   const caixa = document.createElement("div");
   caixa.className = "atalhos-editor";
@@ -3679,11 +3957,12 @@ function duplicarElementoLayout(el, deslocar, semDesenhar) {
   const copia = limparParaFirestore(base);
   copia.id = novoIdLayout("e");
   const d = deslocar == null ? 10 : deslocar;
+  const ddx = typeof d === "object" ? d.x : d, ddy = typeof d === "object" ? d.y : d;
   const m = medidasLayout();
   const caixaBase = layoutModo && m && !ehExtra(el.id)
     ? caixaNoEditor(el, { ...m, tam: moldesConfig.tamanhoBase || m.tam, dim: m.base })
     : copia.caixa;
-  copia.caixa = { ...caixaBase, x: arred1(caixaBase.x + d), y: arred1(caixaBase.y + d) };
+  copia.caixa = { ...caixaBase, x: arred1(caixaBase.x + ddx), y: arred1(caixaBase.y + ddy) };
   delete copia.ajustes;
   delete copia.travado;
   if (semDesenhar) {
@@ -3729,6 +4008,64 @@ function excluirElementoLayout(el, semDesenhar) {
   desenharEditorLayout();
 }
 
+// Camadas: arrastar na lista muda a ordem (a de cima da lista fica por cima
+// no desenho). No pedido, só entre os elementos do próprio nível.
+function ligarArrasteCamadas(painel, els) {
+  const podeMover = (id) => !layoutModo || ehExtra(id);
+  let origem = "";
+  painel.querySelectorAll("li[data-id]").forEach((li) => {
+    if (!podeMover(li.dataset.id)) return;
+    li.draggable = true;
+    li.classList.add("arrastavel");
+    li.addEventListener("dragstart", (ev) => {
+      origem = li.dataset.id;
+      li.classList.add("arrastando");
+      ev.dataTransfer.effectAllowed = "move";
+      try { ev.dataTransfer.setData("text/plain", origem); } catch (e) { /* ok */ }
+    });
+    li.addEventListener("dragend", () => {
+      origem = "";
+      painel.querySelectorAll(".soltar-acima, .soltar-abaixo, .arrastando").forEach((x) => x.classList.remove("soltar-acima", "soltar-abaixo", "arrastando"));
+    });
+    li.addEventListener("dragover", (ev) => {
+      if (!origem || origem === li.dataset.id) return;
+      ev.preventDefault();
+      const r = li.getBoundingClientRect();
+      const acima = ev.clientY < r.top + r.height / 2;
+      li.classList.toggle("soltar-acima", acima);
+      li.classList.toggle("soltar-abaixo", !acima);
+    });
+    li.addEventListener("dragleave", () => li.classList.remove("soltar-acima", "soltar-abaixo"));
+    li.addEventListener("drop", (ev) => {
+      if (!origem || origem === li.dataset.id) return;
+      ev.preventDefault();
+      const acima = li.classList.contains("soltar-acima");
+      reordenarCamada(origem, li.dataset.id, acima);
+    });
+  });
+}
+
+// Põe `id` logo acima (no desenho: na frente) ou abaixo de `alvoId`.
+function reordenarCamada(id, alvoId, acima) {
+  const mover = (lista) => {
+    const i = lista.findIndex((x) => x.id === id);
+    if (i < 0 || !lista.some((x) => x.id === alvoId)) return false;
+    const [item] = lista.splice(i, 1);
+    const j = lista.findIndex((x) => x.id === alvoId);
+    lista.splice(acima ? j + 1 : j, 0, item);
+    return true;
+  };
+  if (layoutModo) {
+    if (!ehExtra(id) || !ehExtra(alvoId)) return;
+    mudarExtrasTime((lista) => mover(lista)).then(() => { renderizarPalcoLayout(); renderizarPainelLayout(); });
+    return;
+  }
+  if (!mover(elementosDaPeca(layoutPeca))) return;
+  salvarLayout(true);
+  renderizarPalcoLayout();
+  renderizarPainelLayout();
+}
+
 // Ordem das camadas: o fim da lista fica por cima. `para`: "frente",
 // "tras", "topo" ou "fundo".
 function moverCamadaLayout(el, para) {
@@ -3763,6 +4100,11 @@ document.addEventListener("keydown", (ev) => {
   const ctrl = ev.ctrlKey || ev.metaKey;
   const tecla = ev.key.toLowerCase();
   const el = elementoSelecionado();
+  if (ev.code === "Space" && !ctrl) {
+    ev.preventDefault();
+    if (!espacoApertado) { espacoApertado = true; atualizarFerramentasUI(); }
+    return;
+  }
 
   if (ctrl && tecla === "z") { ev.preventDefault(); (ev.shiftKey ? refazerEditor : desfazerEditor)(); return; }
   if (ctrl && tecla === "y") { ev.preventDefault(); refazerEditor(); return; }
@@ -3780,6 +4122,7 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (ctrl && tecla === "v" && elementoCopiado) { ev.preventDefault(); duplicarSelecionados([].concat(elementoCopiado)); return; }
+  if (ctrl && tecla === "v") return; // deixa o "paste" (imagem copiada de fora)
   if (ctrl && tecla === "d" && sel.length) { ev.preventDefault(); duplicarSelecionados(); return; }
   if (ctrl && ev.shiftKey && tecla === "l" && sel.length) {
     ev.preventDefault();
@@ -3794,11 +4137,15 @@ document.addEventListener("keydown", (ev) => {
   if (ctrl) return;
 
   if (ev.key === "?") { ev.preventDefault(); mostrarAtalhosEditor(); return; }
+  if (tecla === "v" && !ev.shiftKey) { escolherFerramenta("selecionar"); return; }
+  if (tecla === "h" && !ev.shiftKey) { escolherFerramenta("mao"); return; }
+  if (tecla === "u" && !ev.shiftKey) { escolherFerramenta("forma"); return; }
   if (ev.key === "+" || ev.key === "=") { ev.preventDefault(); mudarZoomLayout(layoutZoom * 1.25); return; }
   if (ev.key === "-" || ev.key === "_") { ev.preventDefault(); mudarZoomLayout(layoutZoom * 0.8); return; }
   if (ev.key === "0") { ev.preventDefault(); mudarZoomLayout(1); return; }
   if (ev.key === "Escape") {
     if (contaGotasAlvo) { sairContaGotas(); return; }
+    if (ferramentaEditor !== "selecionar") { escolherFerramenta("selecionar"); estadoSalvarLayout(""); return; }
     if (layoutElSel) { layoutElSel = ""; renderizarPalcoLayout(); renderizarPainelLayout(); }
     return;
   }
@@ -3813,6 +4160,23 @@ document.addEventListener("keydown", (ev) => {
   if (sel.every((e) => elementoNoEditor(e).travado)) { estadoSalvarLayout(sel.length > 1 ? "Elementos travados" : "Elemento travado"); return; }
   const k = ev.shiftKey ? 10 : 1;
   empurrarSelecionado(passos[ev.key][0] * k, passos[ev.key][1] * k);
+});
+
+document.addEventListener("keyup", (ev) => {
+  if (ev.code === "Space" && espacoApertado) { espacoApertado = false; atualizarFerramentasUI(); }
+});
+window.addEventListener("blur", () => { if (espacoApertado) { espacoApertado = false; atualizarFerramentasUI(); } });
+
+// Ctrl+V com uma imagem copiada (de outro programa): entra no meio da peça.
+document.addEventListener("paste", (ev) => {
+  if (!editorLayoutVisivel()) return;
+  const alvo = ev.target;
+  if (alvo && (alvo.tagName === "INPUT" || alvo.tagName === "TEXTAREA" || alvo.isContentEditable)) return;
+  const f = [...((ev.clipboardData && ev.clipboardData.files) || [])].find((x) => /^image\//.test(x.type));
+  if (!f) return;
+  ev.preventDefault();
+  const nome = f.name && f.name !== "image.png" ? f.name : "colada-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".png";
+  adicionarImagemLayout(new File([f], nome, { type: f.type }));
 });
 
 // ---------------- Conta-gotas: pega a cor de um ponto da arte ----------------
@@ -3916,15 +4280,24 @@ function desenharReguas(palco, dim, s) {
   const rh = caixa && caixa.querySelector(".regua-h");
   const rv = caixa && caixa.querySelector(".regua-v");
   if (!rh || !rv) return;
-  const passo = s * 10 < 6 ? 50 : 10;
+  // Marcas na unidade escolhida: mm (10 em 10, número a cada 50), cm (1 em
+  // 1, número a cada 5) ou polegada (¼ em ¼, número a cada uma).
+  const pol = unidadeEditor === "pol";
+  let passo = pol ? 25.4 / 4 : 10;
+  let porGrande = pol ? 4 : 5;
+  if (s * passo < 6) { passo *= porGrande; porGrande = pol ? 1 : 2; }
+  const rotulo = (i) => {
+    const mm = i * passo;
+    return unidadeEditor === "cm" ? String(Math.round(mm / 10)) : pol ? String(Math.round(mm / 25.4)) : String(Math.round(mm));
+  };
   const marcas = (total, vertical) => {
     let out = "";
-    for (let v = 0; v <= total + 0.01; v += passo) {
-      const p = (v * s).toFixed(1), grande = v % 50 === 0;
+    for (let i = 0; i * passo <= total + 0.01; i++) {
+      const p = (i * passo * s).toFixed(1), grande = i % porGrande === 0;
       const t = grande ? 9 : 5;
       out += vertical
-        ? `<line x1="${16 - t}" y1="${p}" x2="16" y2="${p}" />` + (grande && v ? `<text x="2" y="${p}" transform="rotate(-90 7 ${p})">${v}</text>` : "")
-        : `<line x1="${p}" y1="${16 - t}" x2="${p}" y2="16" />` + (grande && v ? `<text x="${Number(p) + 2}" y="8">${v}</text>` : "");
+        ? `<line x1="${16 - t}" y1="${p}" x2="16" y2="${p}" />` + (grande && i ? `<text x="2" y="${p}" transform="rotate(-90 7 ${p})">${rotulo(i)}</text>` : "")
+        : `<line x1="${p}" y1="${16 - t}" x2="${p}" y2="16" />` + (grande && i ? `<text x="${Number(p) + 2}" y="8">${rotulo(i)}</text>` : "");
     }
     return out;
   };
@@ -3951,7 +4324,7 @@ function svgTextoNoPalco(el, c, s, fonte, amostra, comGuia) {
 // Onde ficam as alças das bordas: na caixa ou, no número com tamanho por
 // dígitos, no espaço tracejado daquela quantidade de dígitos.
 function areaDasAlcas(el, c, amostra) {
-  const sub = !ehCaixaImagem(el) && EPS.caixaPorDigitos(el, EPS.textoDoCampo(el, amostra), { w: c.w, h: c.h });
+  const sub = ehTextoLayout(el) && EPS.caixaPorDigitos(el, EPS.textoDoCampo(el, amostra), { w: c.w, h: c.h });
   return sub ? { x: sub.x, y: sub.y, w: sub.w, h: sub.h, digitos: true } : { x: 0, y: 0, w: c.w, h: c.h, digitos: false };
 }
 
@@ -3982,6 +4355,13 @@ function previaElementoNoPalco(elId, elPrev, c) {
   if (ehCaixaImagem(elPrev)) {
     const img = div.querySelector("img");
     if (img) img.style.objectFit = EPS.imagemLivre(elPrev) ? "fill" : "contain";
+  } else if (elPrev.tipo === "forma") {
+    const svg = div.querySelector("svg.arte-el-svg");
+    if (svg) {
+      svg.setAttribute("width", c.w * s);
+      svg.setAttribute("height", c.h * s);
+      svg.innerHTML = svgDaForma(elPrev, c, s, true);
+    }
   } else {
     const fonte = fonteProntaDoTime(time);
     const svg = div.querySelector("svg.arte-el-svg");
@@ -4061,7 +4441,7 @@ function arrastarGrupo(ev, div, ids, elId) {
   const g0 = ini.length ? caixaQueEnvolve(ini.map((x) => x.c)) : null;
   const guias = guiasDoPalco(m, alvosDeEncaixe(m, ids));
   const x0 = ev.clientX, y0 = ev.clientY;
-  let dx = 0, dy = 0, moveu = false;
+  let dx = 0, dy = 0, moveu = false, copiar = ev.altKey;
   layoutArrastando = true;
   div.setPointerCapture(ev.pointerId);
   const mover = (e) => {
@@ -4071,7 +4451,8 @@ function arrastarGrupo(ev, div, ids, elId) {
     if (!moveu && Math.hypot(e.clientX - x0, e.clientY - y0) < 3) return;
     moveu = true;
     guias.limpar();
-    if (!e.altKey) {
+    copiar = e.altKey;
+    if (!(e.ctrlKey || e.metaKey)) {
       dx += guias.encaixar([g0.x + dx, g0.x + dx + g0.w / 2, g0.x + dx + g0.w], "x");
       dy += guias.encaixar([g0.y + dy, g0.y + dy + g0.h / 2, g0.y + dy + g0.h], "y");
     }
@@ -4080,7 +4461,7 @@ function arrastarGrupo(ev, div, ids, elId) {
       x.div.style.left = (x.c.x + dx) * m.s + "px";
       x.div.style.top = (x.c.y + dy) * m.s + "px";
     });
-    estadoSalvarLayout(`${ini.length} elementos: ${dx >= 0 ? "+" : ""}${dx.toFixed(1)} × ${dy >= 0 ? "+" : ""}${dy.toFixed(1)} mm`);
+    estadoSalvarLayout(`${ini.length} elementos${copiar ? " (cópia)" : ""}: ${dx >= 0 ? "+" : ""}${medidaTxt(dx)} × ${dy >= 0 ? "+" : ""}${medidaTxt(dy)} ${unidade().rot}`);
   };
   const soltar = () => {
     div.removeEventListener("pointermove", mover);
@@ -4088,7 +4469,10 @@ function arrastarGrupo(ev, div, ids, elId) {
     div.removeEventListener("pointercancel", soltar);
     guias.limpar();
     layoutArrastando = false;
-    if (moveu && (dx || dy)) {
+    if (moveu && (dx || dy) && copiar) {
+      // Alt+arrastar: as cópias vão para onde soltou; os originais ficam.
+      duplicarSelecionados(null, { x: dx * m.base.w / m.dim.w, y: dy * m.base.h / m.dim.h });
+    } else if (moveu && (dx || dy)) {
       gravarCaixasEmLote(m, ini.map((x) => ({ id: x.id, caixa: { ...x.c, x: x.c.x + dx, y: x.c.y + dy } })));
     } else {
       definirSelecao([elId]);
@@ -4112,7 +4496,8 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
       return;
     }
     const sel = idsSelecionados();
-    const ehAlca = ev.target === alca || ev.target === alcaGiro || !!(ev.target.dataset && ev.target.dataset.lado);
+    const dsAlvo = ev.target.dataset || {};
+    const ehAlca = ev.target === alca || ev.target === alcaGiro || !!(dsAlvo.lado || dsAlvo.canto || dsAlvo.giroCanto);
     if (sel.length > 1 && sel.includes(el.id) && !ehAlca) {
       arrastarGrupo(ev, div, sel, el.id);
       return;
@@ -4140,16 +4525,25 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
     layoutArrastando = true;
     div.setPointerCapture(ev.pointerId);
 
-    // Girar pela alça de cima: ângulo do centro até o ponteiro.
-    if (ev.target === alcaGiro) {
+    // Girar pela alça de cima ou logo fora de um canto: o ângulo do centro
+    // até o ponteiro. Gruda em 0/90/180° (Ctrl solta); Shift: de 15 em 15°.
+    if (ev.target === alcaGiro || dsAlvo.giroCanto) {
       const r = div.getBoundingClientRect();
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      let graus = Number(elT.rotacao) || 0;
+      const graus0 = Number(elT.rotacao) || 0;
+      const a0 = (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI - graus0;
+      let graus = graus0;
+      div.classList.add("girando");
       const mover = (e) => {
-        graus = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI + 90;
+        graus = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI - a0;
         if (e.shiftKey) graus = Math.round(graus / 15) * 15;
+        else if (!(e.ctrlKey || e.metaKey)) {
+          const reto = Math.round(graus / 90) * 90;
+          if (Math.abs(graus - reto) < 4) graus = reto;
+        }
         graus = Math.round(((graus % 360) + 540) % 360 - 180);
         div.style.transform = `rotate(${graus}deg)`;
+        mostrarMedidaSelecao(ini, graus, m.s, `${graus}°`);
         estadoSalvarLayout(`Girando: ${graus}°`);
       };
       const soltar = () => {
@@ -4157,7 +4551,9 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
         div.removeEventListener("pointerup", soltar);
         div.removeEventListener("pointercancel", soltar);
         layoutArrastando = false;
-        gravarEstiloElemento(el.id, "rotacao", graus);
+        div.classList.remove("girando");
+        if (graus !== graus0) gravarEstiloElemento(el.id, "rotacao", graus);
+        else mostrarMedidaSelecao(ini, graus, m.s);
       };
       div.addEventListener("pointermove", mover);
       div.addEventListener("pointerup", soltar);
@@ -4184,8 +4580,9 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
           if (lado === "w") { atual.w = Math.max(2, ini.w - dx); atual.x = ini.x + ini.w - atual.w; }
           if (lado === "s") atual.h = Math.max(2, ini.h + dy);
           if (lado === "n") { atual.h = Math.max(2, ini.h - dy); atual.y = ini.y + ini.h - atual.h; }
-          prev = ehCaixaImagem(el) ? { ...elT, livre: true } : { ...elT, ajuste: "esticar" };
-          estadoSalvarLayout(`${atual.w.toFixed(1)} × ${atual.h.toFixed(1)} mm`);
+          prev = ehCaixaImagem(el) ? { ...elT, livre: true } : el.tipo === "forma" ? elT : { ...elT, ajuste: "esticar" };
+          mostrarMedidaSelecao(atual, Number(elT.rotacao) || 0, m.s);
+          estadoSalvarLayout(medidasTxt(atual.w, atual.h));
         }
         previaElementoNoPalco(el.id, prev, area.digitos ? ini : atual);
       };
@@ -4198,7 +4595,7 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
           if (prev !== elT) await gravarEstiloElemento(el.id, "porDigitos", prev.porDigitos);
         } else if (atual.w !== ini.w || atual.h !== ini.h) {
           gravarCaixaLayout(el, m, atual);
-          if (ehCaixaImagem(el) ? !EPS.imagemLivre(elT) : elT.ajuste !== "esticar") {
+          if (el.tipo !== "forma" && (ehCaixaImagem(el) ? !EPS.imagemLivre(elT) : elT.ajuste !== "esticar")) {
             await gravarEstiloElemento(el.id, ehCaixaImagem(el) ? "livre" : "ajuste", ehCaixaImagem(el) ? true : "esticar");
           }
         }
@@ -4211,33 +4608,53 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
       return;
     }
 
-    const redimensionar = ev.target === alca;
-    // Guias magnéticas (ao mover e ao redimensionar; Alt desliga).
+    // Canto: escala com o canto oposto parado (também girado). Por igual;
+    // Shift deixa livre (menos imagem com proporção travada).
+    const canto = dsAlvo.canto;
+    const sinal = { nw: [-1, -1], ne: [1, -1], sw: [-1, 1], se: [1, 1] }[canto] || [1, 1];
+    const rad = ((Number(elT.rotacao) || 0) * Math.PI) / 180, cos = Math.cos(rad), sen = Math.sin(rad);
+    const [sx, sy] = sinal;
+    const c0 = { x: ini.x + ini.w / 2, y: ini.y + ini.h / 2 };
+    const ancora = { x: c0.x - cos * sx * ini.w / 2 + sen * sy * ini.h / 2, y: c0.y - sen * sx * ini.w / 2 - cos * sy * ini.h / 2 };
+    // Guias magnéticas (ao mover e ao redimensionar; Ctrl desliga).
     const guias = guiasDoPalco(m, alvosDeEncaixe(m, [el.id]));
     const limparGuias = () => guias.limpar();
+    let copiar = ev.altKey;
 
     const mover = (e) => {
       const dx = (e.clientX - x0) / m.s, dy = (e.clientY - y0) / m.s;
+      const ima = !(e.ctrlKey || e.metaKey);
       limparGuias();
-      if (redimensionar) {
-        let w = Math.max(2, ini.w + dx);
-        // Imagem com proporção travada acompanha a largura; livre, estica.
+      if (canto) {
+        const dxl = dx * cos + dy * sen, dyl = -dx * sen + dy * cos;
         const travada = ehCaixaImagem(el) && !EPS.imagemLivre(elT);
-        let h = travada ? w / prop : Math.max(2, ini.h + dy);
-        if (!e.altKey) {
-          w = Math.max(2, w + guias.encaixar([ini.x + w], "x"));
-          if (travada) h = w / prop;
-          else h = Math.max(2, h + guias.encaixar([ini.y + h], "y"));
+        const livre = e.shiftKey && !travada;
+        let w = ini.w + sx * dxl, h = ini.h + sy * dyl;
+        if (!livre) {
+          const f = Math.max(0.02, (w * ini.w + h * ini.h) / (ini.w * ini.w + ini.h * ini.h));
+          w = ini.w * f;
+          h = ini.h * f;
         }
-        atual = { x: ini.x, y: ini.y, w, h };
-        estadoSalvarLayout(`${w.toFixed(1)} × ${h.toFixed(1)} mm`);
+        if (ima && !rad) {
+          w += sx * guias.encaixar([ancora.x + sx * w], "x");
+          if (livre) h += sy * guias.encaixar([ancora.y + sy * h], "y");
+          else h = w / prop;
+        }
+        w = Math.max(2, w);
+        h = Math.max(2, livre ? h : w / prop);
+        const c = { x: ancora.x + cos * sx * w / 2 - sen * sy * h / 2, y: ancora.y + sen * sx * w / 2 + cos * sy * h / 2 };
+        atual = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+        estadoSalvarLayout(medidasTxt(w, h));
       } else {
+        copiar = e.altKey;
         atual = { x: ini.x + dx, y: ini.y + dy, w: ini.w, h: ini.h };
-        if (!e.altKey) {
+        if (ima) {
           atual.x += guias.encaixar([atual.x, atual.x + atual.w / 2, atual.x + atual.w], "x");
           atual.y += guias.encaixar([atual.y, atual.y + atual.h / 2, atual.y + atual.h], "y");
         }
+        if (copiar) estadoSalvarLayout("Soltando, faz uma cópia aqui (Alt)");
       }
+      mostrarMedidaSelecao(atual, Number(elT.rotacao) || 0, m.s);
       div.style.left = atual.x * m.s + "px";
       div.style.top = atual.y * m.s + "px";
       div.style.width = atual.w * m.s + "px";
@@ -4249,9 +4666,13 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
       div.removeEventListener("pointercancel", soltar);
       limparGuias();
       layoutArrastando = false;
-      if (atual.x !== ini.x || atual.y !== ini.y || atual.w !== ini.w || atual.h !== ini.h) {
-        gravarCaixaLayout(el, m, atual);
+      const mudou = atual.x !== ini.x || atual.y !== ini.y || atual.w !== ini.w || atual.h !== ini.h;
+      if (mudou && copiar && !canto) {
+        // Alt+arrastar: a cópia fica onde soltou; o original não sai do lugar.
+        duplicarElementoLayout(el, { x: (atual.x - ini.x) * m.base.w / m.dim.w, y: (atual.y - ini.y) * m.base.h / m.dim.h });
+        return;
       }
+      if (mudou) gravarCaixaLayout(el, m, atual);
       renderizarPalcoLayout();
       renderizarPainelLayout();
     };
@@ -4330,10 +4751,14 @@ function gravarCaixaLayout(el, m, caixa) {
 }
 
 // Imagem própria de um elemento: PNG (600 dpi) ou EPS, enviado ao Drive.
-async function escolherImagemDeElemento(progresso) {
+async function escolherImagemDeElemento(progresso, arquivoDado) {
   if (!exigirDriveProducao()) return null;
-  const file = await escolherArquivos(".png,image/png,.tif,.tiff,image/tiff,.eps,.ps,application/postscript");
+  const file = arquivoDado || await escolherArquivos(".png,image/png,.tif,.tiff,image/tiff,.eps,.ps,application/postscript");
   if (!file) return null;
+  if (arquivoDado && !/\.(png|tiff?|eps|ps)$/i.test(file.name || "") && !/^image\/(png|tiff)$|postscript/.test(file.type || "")) {
+    alert("Para a impressão, a imagem precisa ser PNG (600 dpi), TIFF CMYK ou EPS.");
+    return null;
+  }
   const pref = "elemento-" + (slugify(file.name.replace(/\.[^.]+$/, "")) || "imagem");
   try {
     if (/\.(eps|ps)$/i.test(file.name) || file.type === "application/postscript") {
@@ -4363,17 +4788,22 @@ function proporcaoDoArquivo(a) {
 
 // "+ Imagem": envia o arquivo e põe a caixa no meio da peça, na proporção
 // dele — no nível aberto (geral, cliente, time ou versão).
-async function adicionarImagemLayout() {
+async function adicionarImagemLayout(arquivoDado, ponto) {
   const m = medidasLayout();
   if (!m) {
     alert("Envie o molde de corte desta peça na aba Tamanhos primeiro.");
     return;
   }
-  const arquivo = await escolherImagemDeElemento();
+  const arquivo = await escolherImagemDeElemento(undefined, arquivoDado);
   if (!arquivo) return;
   const b = m.base;
   const w = b.w * 0.3;
   const caixa = { x: (b.w - w) / 2, y: b.h * 0.3, w, h: w * proporcaoDoArquivo(arquivo) };
+  if (ponto) {
+    // Solta/cola: o centro da imagem onde o arquivo caiu.
+    caixa.x = ponto.x * b.w / m.dim.w - caixa.w / 2;
+    caixa.y = ponto.y * b.h / m.dim.h - caixa.h / 2;
+  }
   ["x", "y", "w", "h"].forEach((k) => (caixa[k] = arred1(caixa[k])));
   const el = { id: novoIdLayout("e"), tipo: "imagem", caixa, arquivo };
   layoutElSel = el.id;
@@ -4392,6 +4822,7 @@ function adicionarElementoLayout(tipo) {
     adicionarImagemLayout();
     return;
   }
+  escolherFerramenta("selecionar");
   const m = medidasLayout();
   if (!m) {
     alert("Envie o molde de corte desta peça na aba Tamanhos primeiro.");
@@ -4670,6 +5101,7 @@ function renderizarPainelLayout() {
         .then(() => { renderizarPalcoLayout(); renderizarPainelLayout(); });
     };
   });
+  ligarArrasteCamadas(painel, els);
   painel.querySelectorAll("li[data-id]").forEach((li) => {
     li.onclick = (ev) => {
       if (ev.shiftKey || ev.ctrlKey || ev.metaKey) alternarNaSelecao(li.dataset.id);
@@ -4695,7 +5127,9 @@ function renderizarPainelLayout() {
   const box = document.getElementById("layoutPainelEl");
   const temPosicao = !!(aj && (aj.base || aj.tamanhos));
   const temEstilo = !!(aj && aj.estilo && Object.keys(aj.estilo).length);
-  const ehTexto = !ehCaixaImagem(el);
+  const ehForma = el.tipo === "forma";
+  const ehTexto = ehTextoLayout(el);
+  const u = unidade();
 
   // "Voltar" desfaz o ajuste do nível aberto: volta ao que vem de cima.
   const cimaEhCliente = modoTime() && !!arteDoCliente(clienteIdDoTime(estadoTimes[modoTime()].time));
@@ -4736,16 +5170,16 @@ function renderizarPainelLayout() {
     </section>
 
     <section class="painel-secao">
-      <h4 class="painel-titulo">${icone("scaling")} Layout <span>mm</span></h4>
+      <h4 class="painel-titulo">${icone("scaling")} Layout <span>${u.rot}</span></h4>
       <div class="arte-grade arte-grade-4">
-        <label>X<input type="number" step="0.5" data-cx="x" value="${c.x.toFixed(1)}" /></label>
-        <label>Y<input type="number" step="0.5" data-cx="y" value="${c.y.toFixed(1)}" /></label>
-        <label>Largura<input type="number" step="0.5" min="1" data-cx="w" value="${c.w.toFixed(1)}" /></label>
-        <label>Altura<input type="number" step="0.5" min="1" data-cx="h" value="${c.h.toFixed(1)}" /></label>
+        <label>X<input type="number" step="${u.passo}" data-cx="x" value="${emUnidade(c.x)}" /></label>
+        <label>Y<input type="number" step="${u.passo}" data-cx="y" value="${emUnidade(c.y)}" /></label>
+        <label>Largura<input type="number" step="${u.passo}" min="0" data-cx="w" value="${emUnidade(c.w)}" /></label>
+        <label>Altura<input type="number" step="${u.passo}" min="0" data-cx="h" value="${emUnidade(c.h)}" /></label>
       </div>
-      ${ehTexto ? `<label class="arte-letra">Tamanho da letra <small>(altura das maiúsculas, mm)</small>
-        <input type="number" step="0.5" min="1" data-letra value="${c.h.toFixed(1)}" /></label>` : ""}
-      ${!ehTexto ? `<label class="interruptor"><input type="checkbox" data-proporcao ${EPS.imagemLivre(elT) ? "" : "checked"} /> <span>Manter proporção</span></label>
+      ${ehTexto ? `<label class="arte-letra">Tamanho da letra <small>(altura das maiúsculas, ${u.rot})</small>
+        <input type="number" step="${u.passo}" min="0" data-letra value="${emUnidade(c.h)}" /></label>` : ""}
+      ${ehCaixaImagem(el) ? `<label class="interruptor"><input type="checkbox" data-proporcao ${EPS.imagemLivre(elT) ? "" : "checked"} /> <span>Manter proporção</span></label>
         <p class="pix-ajuda">Desmarque para esticar na largura e na altura, cada uma no seu.</p>` : ""}
       ${elT.tipo === "imagem" ? `<p class="pix-ajuda">Arquivo: <strong>${escapeHtmlAdmin((elT.arquivo && elT.arquivo.nomeArquivo) || "—")}</strong>${elT.arquivo && elT.arquivo.formato ? ` (${escapeHtmlAdmin(elT.arquivo.formato.toUpperCase())})` : ""}</p>
         <div class="arte-botoes-el"><button type="button" class="secundario" data-trocar-imagem>${icone("image")} Trocar imagem${layoutModo && !extra ? " " + ondeNoEditor() : ""}</button></div>` : ""}
@@ -4764,6 +5198,9 @@ function renderizarPainelLayout() {
       <h4 class="painel-titulo">${icone("layout-grid")} Organizar</h4>
       <div class="linha-icones" role="group" aria-label="Alinhar na peça">${alinhar.map(([v, ic, t]) =>
         `<button type="button" data-alinhar-peca="${v}" title="${t}" aria-label="${t}">${icone(ic)}</button>`).join("")}</div>
+      <p class="arte-rotulo-cor">Posicionar em</p>
+      <div class="lugares-peca" role="group" aria-label="Posicionar em">${lugaresDaPeca(layoutPeca).map(([t], i) =>
+        `<button type="button" data-lugar="${i}">${escapeHtmlAdmin(t)}</button>`).join("")}</div>
       ${edicaoCompleta ? `<div class="linha-icones" role="group" aria-label="Ordem das camadas">
         <button type="button" data-camada="topo" title="Trazer para a frente de tudo">${icone("chevrons-up")}</button>
         <button type="button" data-camada="frente" title="Trazer uma camada para a frente">${icone("chevron-up")}</button>
@@ -4784,15 +5221,38 @@ function renderizarPainelLayout() {
       <p class="pix-ajuda">Também dá para girar pela bolinha em cima da caixa (Shift: de 15 em 15°).</p>
     </section>`;
 
-  if (ehTexto) {
-    // Amostra (clique = seletor de cor) + conta-gotas + os 4 campos CMYK.
-    const cmyk = (nome, v) => `<div class="arte-cmyk" data-cor="${nome}">` +
+  // Amostra (clique = seletor de cor) + conta-gotas + os 4 campos CMYK.
+  const cmyk = (nome, v) => `<div class="arte-cmyk" data-cor="${nome}">` +
       `<label class="arte-amostra-cor" style="background:${cmykParaCss(v)}" title="Escolher a cor">` +
       `<input type="color" data-cor-rgb="${nome}" value="${cmykParaHex(v)}" aria-label="Escolher a cor" /></label>` +
       `<button type="button" class="conta-gotas" data-conta-gotas="${nome}" title="Conta-gotas: clique aqui e depois num ponto da arte" aria-label="Conta-gotas">${icone("pipette")}</button>` +
       ["C", "M", "Y", "K"].map((l, i) =>
         `<label>${l}<input type="number" min="0" max="100" step="1" data-i="${i}" value="${Number((v || [])[i]) || 0}" /></label>`).join("") +
       `</div>`;
+  if (ehForma) {
+    html += `
+      <section class="painel-secao">
+        <h4 class="painel-titulo">${icone("shapes")} Forma</h4>
+        <div class="formas-escolha" role="group" aria-label="Forma">${Object.entries(EPS.FORMAS).map(([v, t]) =>
+          `<button type="button" data-p-forma="${v}" class="${(elT.forma || "retangulo") === v ? "ativo" : ""}" title="${escAttr(t)}" aria-label="${escAttr(t)}">${icone(ICONE_FORMA[v])}</button>`).join("")}</div>
+        ${(elT.forma || "retangulo") === "retangulo" ? `<label class="arte-contorno">Cantos arredondados <small>(raio, mm)</small><input type="number" step="0.5" min="0" data-p="raioMm" value="${Number(elT.raioMm) || 0}" /></label>` : ""}
+        <label class="interruptor"><input type="checkbox" data-p="soContorno" ${elT.soContorno ? "checked" : ""} /> <span>Só o contorno (linha)</span></label>
+        ${elT.soContorno ? `<label class="arte-contorno">Espessura da linha <small>(mm)</small><input type="number" step="0.5" min="0.1" data-p="linhaMm" value="${Number(elT.linhaMm) || 2}" /></label>` : ""}
+      </section>
+      <section class="painel-secao">
+        <h4 class="painel-titulo">${icone("palette")} Cores <span>CMYK %</span></h4>
+        <p class="arte-rotulo-cor">${elT.soContorno ? "Cor da linha" : "Preenchimento"}</p>${cmyk("corCmyk", elT.corCmyk)}
+        ${elT.soContorno ? "" : `<label class="arte-contorno">Contorno <small>(mm por fora, 0 = sem)</small><input type="number" step="0.5" min="0" data-p="contornoMm" value="${Number(elT.contornoMm) || 0}" /></label>
+        ${Number(elT.contornoMm) > 0 ? `<p class="arte-rotulo-cor">Cor do contorno</p>${cmyk("contornoCmyk", elT.contornoCmyk)}` : ""}
+        <label class="interruptor"><input type="checkbox" data-p="sombra" ${elT.sombra ? "checked" : ""} /> <span>Sombra</span></label>
+        ${elT.sombra ? `<div class="arte-grade arte-grade-4 efeito-sub">
+          <label>Deslocar X<input type="number" step="0.5" data-p="sombraDx" value="${elT.sombraDx == null ? 1.5 : Number(elT.sombraDx)}" /></label>
+          <label>Deslocar Y<input type="number" step="0.5" data-p="sombraDy" value="${elT.sombraDy == null ? 1.5 : Number(elT.sombraDy)}" /></label>
+        </div>
+        <p class="arte-rotulo-cor">Cor da sombra</p>${cmyk("sombraCmyk", elT.sombraCmyk || [0, 0, 0, 60])}` : ""}`}
+      </section>`;
+  }
+  if (ehTexto) {
     html += `
       <section class="painel-secao">
         <h4 class="painel-titulo">${icone("type")} Texto</h4>
@@ -4858,6 +5318,15 @@ function renderizarPainelLayout() {
     };
   });
   box.querySelectorAll("[data-camada]").forEach((b) => (b.onclick = () => moverCamadaLayout(el, b.dataset.camada)));
+  box.querySelectorAll("[data-lugar]").forEach((b) => {
+    b.onclick = () => {
+      const [, fx, fy] = lugaresDaPeca(layoutPeca)[Number(b.dataset.lugar)] || [];
+      if (fx == null) return;
+      gravarCaixaLayout(el, m, { ...c, x: m.dim.w * fx - c.w / 2, y: m.dim.h * fy - c.h / 2 });
+      redesenhar();
+    };
+  });
+  box.querySelectorAll("[data-p-forma]").forEach((b) => (b.onclick = () => gravarEstilo("forma", b.dataset.pForma)));
   box.querySelectorAll("[data-girar]").forEach((b) => {
     b.onclick = () => {
       let g = (Number(elT.rotacao) || 0) + Number(b.dataset.girar);
@@ -4884,8 +5353,9 @@ function renderizarPainelLayout() {
   if (chkProp) chkProp.onchange = () => gravarEstilo("livre", !chkProp.checked);
   box.querySelectorAll("[data-cx]").forEach((inp) => {
     inp.onchange = () => {
-      const nova = { ...c, [inp.dataset.cx]: Number(inp.value) || 0 };
-      if (!ehTexto && !EPS.imagemLivre(elT) && (inp.dataset.cx === "w" || inp.dataset.cx === "h")) {
+      const k = inp.dataset.cx;
+      const nova = { ...c, [k]: k === "w" || k === "h" ? Math.max(1, deUnidade(inp.value) || 0) : deUnidade(inp.value) || 0 };
+      if (ehCaixaImagem(el) && !EPS.imagemLivre(elT) && (k === "w" || k === "h")) {
         const prop = c.w / c.h;
         if (inp.dataset.cx === "w") nova.h = nova.w / prop; else nova.w = nova.h * prop;
       }
@@ -4897,7 +5367,7 @@ function renderizarPainelLayout() {
   if (inpLetra) {
     // A altura da caixa é a altura das maiúsculas: muda pelo centro.
     inpLetra.onchange = () => {
-      const h = Math.max(1, Number(inpLetra.value) || c.h);
+      const h = Math.max(1, deUnidade(inpLetra.value) || c.h);
       gravarCaixaLayout(el, m, { ...c, y: c.y + (c.h - h) / 2, h });
       redesenhar();
     };
@@ -4928,7 +5398,7 @@ function renderizarPainelLayout() {
   });
   box.querySelectorAll("[data-cx]").forEach((inp) => {
     inp.addEventListener("input", () => {
-      const v = Number(inp.value);
+      const v = deUnidade(inp.value);
       if (!(v > 0) && inp.dataset.cx !== "x" && inp.dataset.cx !== "y") return;
       previaElementoNoPalco(el.id, elT, { ...c, [inp.dataset.cx]: v || 0 });
     });

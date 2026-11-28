@@ -3317,3 +3317,68 @@ header.topo nav .btn-instalar svg { width: 16px; height: 16px; }
 /* Dividido: o editor usa a largura toda da janela (o molde e o 3D precisam de espaço). */
 main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-dividido),
 main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-width: min(1760px, calc(100vw - 32px)); }
+
+/* ---------------- Editor: ferramentas como no BlankBuilder ---------------- */
+.ferramenta.ativo { background: var(--acento, var(--azul)); color: #fff; }
+.ferramenta-divisor { display: block; height: 1px; margin: 2px 4px; background: #2f3037; }
+.ferramenta-grupo { position: relative; }
+.menu-formas {
+  display: none; position: absolute; left: calc(100% + 8px); top: -6px; z-index: 8; padding: 6px; gap: 4px;
+  border-radius: 12px; background: #1a1b20; border: 1px solid #2f3037; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  grid-template-columns: repeat(3, 34px);
+}
+.ferramenta-grupo:hover .menu-formas, .ferramenta-grupo:focus-within .menu-formas { display: grid; }
+.menu-formas button { margin: 0; width: 34px; height: 34px; padding: 0; border-radius: 8px; background: transparent; color: #d1d5db; display: flex; align-items: center; justify-content: center; }
+.menu-formas button:hover { background: #2c2d34; color: #fff; }
+.menu-formas button.ativo { color: var(--acento, var(--azul)); }
+.ferramenta-unidades { display: flex; flex-direction: column; gap: 2px; }
+.ferramenta-unidades button { margin: 0; width: 38px; height: 26px; padding: 0; border-radius: 7px; background: transparent; color: #9ca3af; font-size: 0.72rem; font-weight: 600; }
+.ferramenta-unidades button:hover { color: #fff; background: #2c2d34; }
+.ferramenta-unidades button.ativo { color: #fff; background: #3a3b43; }
+.estudio-status { position: absolute; right: 18px; top: 14px; z-index: 4; font: 600 0.74rem ui-monospace, SFMono-Regular, Menlo, monospace; color: #9ca3af; pointer-events: none; }
+.estudio-palco-fundo.modo-mao, .estudio-palco-fundo.modo-mao * { cursor: grab !important; }
+.estudio-palco-fundo.arrastando-tela, .estudio-palco-fundo.arrastando-tela * { cursor: grabbing !important; }
+.estudio-palco-fundo.modo-forma, .estudio-palco-fundo.modo-forma * { cursor: crosshair !important; }
+.estudio-palco-fundo.soltando-arquivo .arte-palco { box-shadow: 0 0 0 3px var(--acento, var(--azul)), 0 12px 40px rgba(0, 0, 0, 0.45) !important; }
+.desenho-forma { position: absolute; z-index: 7; pointer-events: none; outline: 1px dashed var(--acento, var(--azul)); opacity: 0.85; }
+.desenho-forma svg { position: absolute; left: 0; top: 0; }
+.desenho-forma path { fill: rgba(255, 91, 34, 0.35); }
+
+/* Quatro cantos (escala) e as zonas de girar logo fora deles. */
+.arte-el-alca { display: none; }
+.arte-el.selecionado .arte-el-alca { display: block; }
+.arte-el-alca.canto-nw { left: -6px; top: -6px; right: auto; bottom: auto; cursor: nwse-resize; }
+.arte-el-alca.canto-ne { right: -6px; top: -6px; left: auto; bottom: auto; cursor: nesw-resize; }
+.arte-el-alca.canto-sw { left: -6px; bottom: -6px; right: auto; top: auto; cursor: nesw-resize; }
+.arte-el-alca.canto-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.arte-el-giro-canto {
+  display: none; position: absolute; width: 22px; height: 22px; z-index: 1;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='%23111' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3C/svg%3E") 11 11, alias;
+}
+.arte-el.selecionado .arte-el-giro-canto { display: block; }
+.arte-el.travado .arte-el-giro-canto { display: none !important; }
+.giro-nw { left: -24px; top: -24px; }
+.giro-ne { right: -24px; top: -24px; }
+.giro-sw { left: -24px; bottom: -24px; }
+.giro-se { right: -24px; bottom: -24px; }
+.arte-el.girando .arte-el-lado, .arte-el.girando .arte-el-alca { visibility: hidden; }
+.medida-selecao {
+  position: absolute; z-index: 8; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+  padding: 2px 8px; border-radius: 999px; background: var(--acento, var(--azul)); color: #fff;
+  font: 600 11px/1.6 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.arte-el-forma { outline-color: transparent; }
+
+/* Painel: posicionar em, formas e camadas arrastáveis. */
+.lugares-peca { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.lugares-peca button { margin: 0; padding: 5px 9px; border-radius: 7px; font-size: 0.76rem; background: #f3f4f6; color: #374151; border: 1px solid var(--cinza-borda); }
+.tema-escuro .lugares-peca button { background: #26272d; color: #d1d5db; border-color: #34353d; }
+.lugares-peca button:hover { border-color: var(--acento, var(--azul)); }
+.formas-escolha { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 6px; }
+.formas-escolha button { margin: 0; height: 32px; padding: 0; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; background: #f3f4f6; color: #374151; border: 1px solid var(--cinza-borda); }
+.tema-escuro .formas-escolha button { background: #26272d; color: #d1d5db; border-color: #34353d; }
+.formas-escolha button.ativo { background: var(--acento, var(--azul)) !important; color: #fff !important; border-color: transparent !important; }
+.lista-elementos li.arrastavel { cursor: grab; }
+.lista-elementos li.arrastando { opacity: 0.45; }
+.lista-elementos li.soltar-acima { box-shadow: inset 0 2px 0 var(--acento, var(--azul)); }
+.lista-elementos li.soltar-abaixo { box-shadow: inset 0 -2px 0 var(--acento, var(--azul)); }

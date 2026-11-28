@@ -254,6 +254,66 @@ const EPS = (function () {
     return { comandos: cmds };
   }
 
+  // ---------------- Formas (retângulo, elipse, estrela...) ----------------
+  // Desenho vetorial na caixa do elemento, em mm relativos ao canto de cima,
+  // como o texto: sai em curvas no EPS/PDF, na cor CMYK do elemento.
+  //   el.forma — retangulo | elipse | triangulo | losango | estrela | hexagono
+  //   el.raioMm — cantos arredondados (retângulo)
+  //   opcoes.semGiro — sem o giro/espelho (o editor gira a caixa inteira).
+  const FORMAS = { retangulo: "Retângulo", elipse: "Elipse", triangulo: "Triângulo", losango: "Losango", estrela: "Estrela", hexagono: "Hexágono" };
+  function ehForma(el) {
+    return !!el && el.tipo === "forma";
+  }
+  function comandosDaForma(el, caixa, opcoes) {
+    const w = Math.max(0.1, Number(caixa.w) || 0), h = Math.max(0.1, Number(caixa.h) || 0);
+    const pol = (pts) => pts.map(([x, y], i) => ({ type: i ? "L" : "M", x, y })).concat({ type: "Z" });
+    const radial = (n, interno) => {
+      const pts = [];
+      const total = interno ? n * 2 : n;
+      for (let i = 0; i < total; i++) {
+        const a = -Math.PI / 2 + (i * 2 * Math.PI) / total;
+        const r = interno && i % 2 ? interno : 1;
+        pts.push([w / 2 + (w / 2) * r * Math.cos(a), h / 2 + (h / 2) * r * Math.sin(a)]);
+      }
+      return pol(pts);
+    };
+    let cmds;
+    const forma = el.forma || "retangulo";
+    if (forma === "elipse") {
+      const k = 0.5522847498, rx = w / 2, ry = h / 2, cx = w / 2, cy = h / 2;
+      cmds = [
+        { type: "M", x: cx + rx, y: cy },
+        { type: "C", x1: cx + rx, y1: cy + k * ry, x2: cx + k * rx, y2: cy + ry, x: cx, y: cy + ry },
+        { type: "C", x1: cx - k * rx, y1: cy + ry, x2: cx - rx, y2: cy + k * ry, x: cx - rx, y: cy },
+        { type: "C", x1: cx - rx, y1: cy - k * ry, x2: cx - k * rx, y2: cy - ry, x: cx, y: cy - ry },
+        { type: "C", x1: cx + k * rx, y1: cy - ry, x2: cx + rx, y2: cy - k * ry, x: cx + rx, y: cy },
+        { type: "Z" }
+      ];
+    } else if (forma === "triangulo") cmds = pol([[w / 2, 0], [w, h], [0, h]]);
+    else if (forma === "losango") cmds = pol([[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]]);
+    else if (forma === "estrela") cmds = radial(5, 0.42);
+    else if (forma === "hexagono") cmds = pol([[w * 0.25, 0], [w * 0.75, 0], [w, h / 2], [w * 0.75, h], [w * 0.25, h], [0, h / 2]]);
+    else {
+      const r = Math.max(0, Math.min(Number(el.raioMm) || 0, w / 2, h / 2));
+      if (!r) cmds = pol([[0, 0], [w, 0], [w, h], [0, h]]);
+      else {
+        const k = r * 0.4477152502; // r × (1 − 0,5523): o controle da curva
+        cmds = [
+          { type: "M", x: r, y: 0 }, { type: "L", x: w - r, y: 0 },
+          { type: "C", x1: w - k, y1: 0, x2: w, y2: k, x: w, y: r }, { type: "L", x: w, y: h - r },
+          { type: "C", x1: w, y1: h - k, x2: w - k, y2: h, x: w - r, y: h }, { type: "L", x: r, y: h },
+          { type: "C", x1: k, y1: h, x2: 0, y2: h - k, x: 0, y: h - r }, { type: "L", x: 0, y: r },
+          { type: "C", x1: 0, y1: k, x2: k, y2: 0, x: r, y: 0 }, { type: "Z" }
+        ];
+      }
+    }
+    if (!(opcoes && opcoes.semGiro)) {
+      const f = transformacaoDoElemento(el, w / 2, h / 2);
+      if (f) cmds = transformarComandos(cmds, f);
+    }
+    return { comandos: cmds };
+  }
+
   // Elemento de número? (o número nas costas, ou um texto com o campo número)
   function ehElementoNumero(el) {
     return el.tipo === "numero" || el.campo === "numero";
@@ -805,6 +865,7 @@ const EPS = (function () {
     if (el.tipo === "brasao") return "brasao";
     if (el.tipo === "detalhe") return pecaId === "mangaDir" && prod && prod.detalheDirDiferente ? "detalhe:dir" : "detalhe";
     if (el.tipo === "imagem") return "extra:" + el.id;
+    if (el.tipo === "forma") return null; // forma: não depende de arquivo do time
     return "fonte"; // texto: nome, número, etiqueta…
   }
 
@@ -1078,7 +1139,7 @@ const EPS = (function () {
     // Texto de nome: o que não é número nem imagem e não mostra tamanho,
     // nome do time ou texto fixo (ver textoDoCampo).
     if (sem.nome && !ehElementoNumero(el) &&
-        !["brasao", "logo", "detalhe", "imagem"].includes(el.tipo) &&
+        !["brasao", "logo", "detalhe", "imagem", "forma"].includes(el.tipo) &&
         !["tamanho", "time", "fixo"].includes(el.campo)) return true;
     return false;
   }
@@ -1294,6 +1355,24 @@ const EPS = (function () {
             }
             const t = tamanhoMmDoBbox(e.bbox);
             ops.push({ tipo: "eps", chave: el.tipo, recortar, ...giroDaOp(el), ...(imagemLivre(el) ? caixa : encaixarProporcional(caixa, t.w, t.h)) });
+            return;
+          }
+          if (ehForma(el)) {
+            const l = comandosDaForma(el, caixa);
+            const cmds = deslocarComandos(l.comandos, caixa.x, caixa.y);
+            if (el.soContorno) {
+              // Só a linha (centrada no desenho), sem preenchimento.
+              ops.push({ tipo: "linha", recortar, comandos: cmds, cmyk: el.corCmyk || [0, 0, 0, 100], mm: Math.max(0.1, Number(el.linhaMm) || 2) });
+              return;
+            }
+            const c1 = Number(el.contornoMm) || 0;
+            const sombra = sombraDoElemento(el);
+            if (sombra) {
+              ops.push({ tipo: "caminho", recortar, comandos: deslocarComandos(l.comandos, caixa.x + sombra.dx, caixa.y + sombra.dy),
+                cmyk: sombra.cmyk, contorno: c1 > 0 ? { cmyk: sombra.cmyk, mm: c1 } : null });
+            }
+            ops.push({ tipo: "caminho", recortar, comandos: cmds, cmyk: el.corCmyk || [0, 0, 0, 100],
+              contorno: c1 > 0 ? { cmyk: el.contornoCmyk || [0, 0, 0, 0], mm: c1 } : null });
             return;
           }
           if (!rec.fonte) { avisar("O time não tem fonte — nome e número ficaram de fora."); return; }
@@ -2015,6 +2094,7 @@ const EPS = (function () {
     identificacaoDaCamiseta,
     slotAtivo,
     textoDoElemento,
+    comandosDaForma, ehForma, FORMAS,
     caixaPorDigitos,
     digitosDoNumero,
     ehElementoNumero,
