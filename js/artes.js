@@ -2105,7 +2105,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261128b";
+const VERSAO_MOCKUP3D = "20261128c";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2815,7 +2815,7 @@ function desenharEditorLayout() {
   const ferramenta = (tipo, ic, titulo) =>
     `<button type="button" class="ferramenta" data-add="${tipo}" title="${escAttr(titulo)}" aria-label="${escAttr(titulo)}">${icone(ic)}</button>`;
   const htmlEditor = `
-    <div class="estudio">
+    <div class="estudio${vistaEditor !== "molde" ? " tela-cheia" : ""}">
       <header class="estudio-topo">
         <span class="estudio-titulo">${icone("palette")} ${layoutModo ? nomeTime : "Layout geral"}</span>
         ${editorTravado ? "" : `<label class="campo-inline">Editando
@@ -2835,6 +2835,7 @@ function desenharEditorLayout() {
         </span>
         <span id="layoutEstadoSalvar" class="estudio-salvo" aria-live="polite"></span>
         <button type="button" class="botao-acento" data-l="teste" title="Baixa esta peça (PDF ou EPS, como na última folha gerada) com o apelido e o número de teste">${icone("download")} Arquivo de teste</button>
+        ${vistaEditor !== "molde" ? `<button type="button" class="estudio-sair" data-vista-editor="molde" title="Sair da tela cheia (volta só para o molde)" aria-label="Sair da tela cheia">${icone("x")}</button>` : ""}
       </header>
       ${!layoutModo ? "" : `<p class="estudio-aviso${layoutVersao ? " goleiro" : ""}">${layoutAluno
         ? `${icone("shirt")} Editando só a camiseta de <strong>${escapeHtmlAdmin(rotuloCamiseta(alunoDoTime(modoTime(), layoutAluno)))}</strong> (${nomeTime}). O que mudar ou adicionar aqui vale só para ela; o resto segue ${versaoDoAlunoNoEditor() ? `a versão “${escapeHtmlAdmin(nomeVersaoDoTime(estadoTimes[modoTime()].time, versaoDoAlunoNoEditor()))}”` : "o time"}.`
@@ -2880,6 +2881,7 @@ function desenharEditorLayout() {
             <span class="estudio-divisor"></span>
             <label class="campo-inline campo-rodape">${icone("ruler")}<select data-l="tam" aria-label="Tamanho">${tamanhosComMolde(layoutPeca).map((t) =>
               `<option value="${escAttr(t)}"${t === tam ? " selected" : ""}>${escapeHtmlAdmin(t)}${t === moldesConfig.tamanhoBase ? " (base)" : ""}</option>`).join("")}</select></label>
+            <button type="button" class="estudio-prancha-bt${mostrarPrancha ? " ativo" : ""}" data-l="prancha" title="Mostrar todas as peças da faca juntas (arraste um elemento de uma peça para outra)" aria-pressed="${mostrarPrancha}">${icone("layout-grid")} Todas</button>
             <span class="estudio-zoom">
               <button type="button" data-zoom="-1" title="Diminuir" aria-label="Diminuir">${icone("minus")}</button>
               <button type="button" data-zoom="0" class="estudio-zoom-valor" title="Ajustar à tela">${Math.round(layoutZoom * 100)}%</button>
@@ -2952,7 +2954,7 @@ function desenharEditorLayout() {
       }
       return;
     }
-    if (ev.target.closest(".arte-el") || ev.button !== 0) return;
+    if (ev.target.closest(".arte-el") || ev.target.closest(".prancha-peca") || ev.button !== 0) return;
     // Clique na barra de rolagem não seleciona nada.
     if (ev.offsetX > palcoFundo.clientWidth || ev.offsetY > palcoFundo.clientHeight) return;
     selecionarPorLaco(ev, palcoFundo);
@@ -2974,10 +2976,16 @@ function desenharEditorLayout() {
     layoutElSel = "";
     desenharEditorLayout();
   };
+  if (q('[data-l="prancha"]')) q('[data-l="prancha"]').onclick = () => {
+    mostrarPrancha = !mostrarPrancha;
+    gravarPrefEditor("prancha", mostrarPrancha ? "1" : "0");
+    layoutZoom = 1;
+    desenharEditorLayout();
+  };
   if (q('[data-l="abrirCliente"]')) q('[data-l="abrirCliente"]').onclick = () => abrirArteDoCliente(cliDoTime);
   if (q('[data-l="previa"]')) q('[data-l="previa"]').onchange = (ev) => { layoutTimePrevia = ev.target.value; desenharEditorLayout(); };
   elEditorLayout.querySelectorAll("[data-peca]").forEach((b) => {
-    b.onclick = () => { layoutPeca = b.dataset.peca; layoutElSel = ""; desenharEditorLayout(); };
+    b.onclick = () => abrirPecaNoEditor(b.dataset.peca);
   });
   const selTam = q('[data-l="tam"]');
   if (selTam) selTam.onchange = () => { layoutTam = selTam.value; renderizarPalcoLayout(); renderizarPainelLayout(); };
@@ -3040,13 +3048,9 @@ function mudarVistaEditor(v) {
   vistaEditor = v;
   gravarPrefEditor("vista", v);
   if (!elEditorLayout) return;
-  const corpo = elEditorLayout.querySelector(".estudio-corpo");
-  if (corpo) corpo.className = "estudio-corpo vista-" + v;
-  elEditorLayout.querySelectorAll("[data-vista-editor]").forEach((b) => {
-    b.classList.toggle("ativo", b.dataset.vistaEditor === v);
-    b.setAttribute("aria-pressed", String(b.dataset.vistaEditor === v));
-  });
-  renderizarPalcoLayout(); // o molde muda de largura
+  // Dividido e 3D abrem em tela cheia: o editor é montado de novo.
+  layoutZoom = 1;
+  desenharEditorLayout();
   agendar3dEditor(0);
 }
 
@@ -3129,10 +3133,7 @@ async function atualizar3dEditor() {
       editor3d.pecas = pecas;
       editor3d.vivo.atualizar(pecas);
     }
-    if (editor3d.peca !== layoutPeca) {
-      editor3d.peca = layoutPeca;
-      editor3d.vivo.olhar(vista3dDaPeca(layoutPeca));
-    }
+    // O giro da camiseta é manual (botões e arrastar no 3D).
     if (msg) msg.textContent = "";
   } catch (e) {
     console.warn(e);
@@ -3348,12 +3349,253 @@ function medidasLayout() {
   // Peça virtual: a mesma caixa em todos os tamanhos (sem base).
   const mb = moldes[moldesConfig.tamanhoBase];
   const base = mb ? EPS.tamanhoMmDoBbox(mb.bbox) : dim;
+  // A área visível é a do fundo rolável (largura fixa da coluna), nunca a
+  // moldura do palco: ela tem o tamanho do desenho, e medir por ela fazia
+  // o molde encolher a cada redesenho.
   const palco = document.getElementById("layoutPalco");
-  // O palco fica dentro de uma moldura com 16 px de respiro de cada lado.
-  const disp = palco ? palco.parentElement.clientWidth : 0;
-  const larguraDisp = Math.min(820, disp > 120 ? disp - 48 : 620);
-  const s = Math.min(larguraDisp / dim.w, 620 / dim.h) * layoutZoom;
-  return { tam, molde, dim, base, s, ehBase: tam === moldesConfig.tamanhoBase || !mb };
+  const fundo = palco && palco.closest(".estudio-palco-fundo");
+  const cheia = !!(fundo && fundo.closest(".estudio.tela-cheia"));
+  const dispW = fundo ? fundo.clientWidth - 24 - 18 : 0;
+  const dispH = cheia && fundo ? fundo.clientHeight - 24 - 18 : 0;
+  const larguraDisp = dispW > 120 ? (cheia ? dispW : Math.min(820, dispW)) : 620;
+  const alturaDisp = dispH > 120 ? dispH : 620;
+  const prancha = arranjoPrancha(tam);
+  let s;
+  if (prancha) {
+    s = Math.min((larguraDisp - 2 * PRANCHA_RESPIRO_PX) / prancha.w, (alturaDisp - 2 * PRANCHA_RESPIRO_PX) / prancha.h) * layoutZoom;
+  } else {
+    s = Math.min(larguraDisp / dim.w, alturaDisp / dim.h) * layoutZoom;
+  }
+  return { tam, molde, dim, base, s, ehBase: tam === moldesConfig.tamanhoBase || !mb, prancha };
+}
+
+// ---------------- Prancha: todas as peças da faca juntas ----------------
+// Como no BlankBuilder: mangas e gola em cima, frente e costas embaixo,
+// todas na mesma escala. A peça aberta é a editável; as outras são o
+// desenho dela, e um clique abre a peça (o 3D vira para ela).
+const PRANCHA_FOLGA_MM = 70;   // entre peças lado a lado
+const PRANCHA_FOLGA_V_MM = 90; // entre linhas (cabe o nome da peça e a régua)
+const PRANCHA_RESPIRO_PX = 28;
+let mostrarPrancha = lerPrefEditor("prancha", "1") !== "0";
+
+function arranjoPrancha(tam) {
+  if (!mostrarPrancha || vistaEditor === "3d" || EPS.PECAS_VIRTUAIS[layoutPeca]) return null;
+  const ids = PECAS_PRODUCAO.map((p) => p.id).filter((id) => {
+    const mo = moldeDaPecaNoTam(id, tam);
+    return mo && mo.bbox;
+  });
+  if (ids.length < 2 || !ids.includes(layoutPeca)) return null;
+  const dimDe = (id) => EPS.tamanhoMmDoBbox(moldeDaPecaNoTam(id, tam).bbox);
+  // Mangas em cima, frente e costas no meio, gola (comprida e baixa) embaixo.
+  const cima = ["mangaDir", "mangaEsq"].filter((id) => ids.includes(id));
+  const fim = ["gola"].filter((id) => ids.includes(id));
+  const meio = ids.filter((id) => !cima.includes(id) && !fim.includes(id));
+  const linhas = [cima, meio, fim].filter((l) => l.length);
+  const F = PRANCHA_FOLGA_MM;
+  const FV = PRANCHA_FOLGA_V_MM;
+  const larguraLinha = (l) => l.reduce((t, id) => t + dimDe(id).w, 0) + F * (l.length - 1);
+  const w = Math.max(...linhas.map(larguraLinha));
+  const itens = [];
+  let y = 0;
+  linhas.forEach((l) => {
+    let x = (w - larguraLinha(l)) / 2;
+    const alt = Math.max(...l.map((id) => dimDe(id).h));
+    l.forEach((id) => {
+      const d = dimDe(id);
+      // Mais baixa que a linha (gola): no meio da altura.
+      itens.push({ id, x, y: y + (alt - d.h) / 2, w: d.w, h: d.h });
+      x += d.w + F;
+    });
+    y += alt + FV;
+  });
+  return { w, h: y - FV, itens, tam };
+}
+
+const cachePrancha = {};
+// As outras peças da prancha, como o desenho (arte, cor, elementos).
+function desenharPrancha(palco, m) {
+  const fundo = palco.closest(".estudio-palco-fundo");
+  const moldura = palco.parentElement; // .palco-reguas
+  if (!fundo || !moldura) return;
+  let prancha = fundo.querySelector(":scope > .prancha");
+  if (!m || !m.prancha) {
+    if (prancha) {
+      fundo.appendChild(moldura);
+      moldura.style.position = moldura.style.left = moldura.style.top = "";
+      prancha.remove();
+    }
+    fundo.classList.remove("com-prancha");
+    palco.classList.remove("palco-transparente");
+    return;
+  }
+  const { s } = m;
+  const P = PRANCHA_RESPIRO_PX;
+  if (!prancha) {
+    prancha = document.createElement("div");
+    prancha.className = "prancha";
+    fundo.appendChild(prancha);
+    prancha.addEventListener("click", (ev) => {
+      const alvo = ev.target.closest("[data-prancha-peca]");
+      if (!alvo) return;
+      abrirPecaNoEditor(alvo.dataset.pranchaPeca);
+    });
+  }
+  fundo.classList.add("com-prancha");
+  palco.classList.toggle("palco-transparente", !!moldeDaPecaNoTam(layoutPeca, m.prancha.tam).contorno);
+  prancha.style.width = m.prancha.w * s + 2 * P + "px";
+  prancha.style.height = m.prancha.h * s + 2 * P + 24 + "px";
+  const time = timeDaPrevia() || { nome: "TIME", producao: {} };
+  const timeId = modoTime() || layoutTimePrevia || "";
+  const prod = producaoDoTime(time);
+  const fonte = fonteProntaDoTime(time);
+  const vivos = new Set();
+  m.prancha.itens.forEach((it) => {
+    const nome = nomePecaProducao(it.id);
+    const medida = `${medidaTxt(it.w)} × ${medidaTxt(it.h)}`;
+    const left = P + it.x * s, top = P + it.y * s;
+    let rot = prancha.querySelector(`.prancha-rotulo[data-rotulo-peca="${it.id}"]`);
+    if (!rot) {
+      rot = document.createElement("div");
+      rot.className = "prancha-rotulo";
+      rot.dataset.rotuloPeca = it.id;
+      prancha.appendChild(rot);
+    }
+    rot.innerHTML = `<strong>${escapeHtmlAdmin(nome)}</strong> <span>${escapeHtmlAdmin(medida)}</span>`;
+    rot.classList.toggle("ativa", it.id === layoutPeca);
+    rot.style.left = left + "px";
+    rot.style.top = top + it.h * s + 6 + "px";
+    rot.style.width = it.w * s + "px";
+    vivos.add(it.id);
+    if (it.id === layoutPeca) {
+      if (moldura.parentElement !== prancha) prancha.appendChild(moldura);
+      moldura.style.position = "absolute";
+      // A moldura tem 18 px das réguas antes do palco.
+      moldura.style.left = left - 18 + "px";
+      moldura.style.top = top - 18 + "px";
+      return;
+    }
+    const chave = [it.id, m.prancha.tam, s.toFixed(4), timeId, !!fonte, JSON.stringify(layoutConfig.pecas[it.id] || {}),
+      JSON.stringify(prod), JSON.stringify(amostraLayout), layoutModo, layoutVersao, layoutAluno].join("|");
+    let div = prancha.querySelector(`.prancha-peca[data-prancha-peca="${it.id}"]`);
+    if (!div) {
+      div = document.createElement("button");
+      div.type = "button";
+      div.className = "prancha-peca";
+      div.dataset.pranchaPeca = it.id;
+      div.title = "Editar " + nome;
+      prancha.appendChild(div);
+    }
+    div.style.left = left + "px";
+    div.style.top = top + "px";
+    div.style.width = it.w * s + "px";
+    div.style.height = it.h * s + "px";
+    if (div.dataset.chave !== chave) {
+      div.dataset.chave = chave;
+      let corpo = cachePrancha[chave];
+      if (corpo === undefined) {
+        try {
+          const p = pecaEmSvg(time, timeId, it.id, m.prancha.tam, amostraLayout, false, false);
+          const mo = moldeDaPecaNoTam(it.id, m.prancha.tam);
+          const linha = mo.contorno ? `<path d="${escAttr(mo.contorno)}" fill="none" stroke="#111" stroke-width="${(1.2 / s).toFixed(2)}" stroke-linejoin="round" />` : "";
+          // Sem arte nem cor: o molde em branco, como no palco.
+          const branco = mo.contorno ? `<path d="${escAttr(mo.contorno)}" fill="#fff" />` : `<rect width="${p.w}" height="${p.h}" fill="#fff" />`;
+          corpo = `<svg viewBox="0 0 ${p.w.toFixed(2)} ${p.h.toFixed(2)}" preserveAspectRatio="none" aria-hidden="true">${branco}${p.svg}${linha}</svg>`;
+        } catch (e) {
+          console.warn("Peça da prancha não desenhada:", e);
+          corpo = "";
+        }
+        Object.keys(cachePrancha).forEach((k) => { if (k.startsWith(it.id + "|")) delete cachePrancha[k]; });
+        cachePrancha[chave] = corpo;
+      }
+      div.innerHTML = corpo;
+    }
+  });
+  prancha.querySelectorAll("[data-prancha-peca], [data-rotulo-peca]").forEach((d) => {
+    const id = d.dataset.pranchaPeca || d.dataset.rotuloPeca;
+    if (!vivos.has(id) || (d.dataset.pranchaPeca && id === layoutPeca)) d.remove();
+  });
+}
+
+// Peça da prancha onde cai o centro da caixa (mm da peça aberta), se não
+// for a aberta.
+function pecaDeDestino(m, c) {
+  if (!m || !m.prancha || !c) return null;
+  const aqui = m.prancha.itens.find((it) => it.id === layoutPeca);
+  const px = aqui.x + c.x + c.w / 2, py = aqui.y + c.y + c.h / 2;
+  if (px >= aqui.x && px <= aqui.x + aqui.w && py >= aqui.y && py <= aqui.y + aqui.h) return null;
+  return m.prancha.itens.find((it) => it.id !== layoutPeca &&
+    px >= it.x && px <= it.x + it.w && py >= it.y && py <= it.y + it.h) || null;
+}
+
+function marcarPecaDeDestino(m, c) {
+  const alvo = m ? pecaDeDestino(m, c) : null;
+  document.querySelectorAll(".prancha-peca").forEach((d) => d.classList.toggle("alvo-soltar", !!alvo && d.dataset.pranchaPeca === alvo.id));
+  if (alvo) estadoSalvarLayout("Soltando, vai para " + nomePecaProducao(alvo.id));
+}
+
+// Arrastou um elemento para outra peça da prancha: ele sai desta e entra
+// naquela, no ponto onde caiu (a posição vale no tamanho base dela).
+function moverElementoParaPeca(el, m, atual, it) {
+  const aqui = m.prancha.itens.find((x) => x.id === layoutPeca);
+  const destino = it.id;
+  const dimD = { w: it.w, h: it.h };
+  const mbD = (moldesConfig.pecas[destino] || {})[moldesConfig.tamanhoBase];
+  const baseD = mbD && mbD.bbox ? EPS.tamanhoMmDoBbox(mbD.bbox) : dimD;
+  const sx = baseD.w / dimD.w, sy = baseD.h / dimD.h;
+  const caixa = {
+    x: arred1((atual.x + aqui.x - it.x) * sx), y: arred1((atual.y + aqui.y - it.y) * sy),
+    w: arred1(atual.w * sx), h: arred1(atual.h * sy)
+  };
+  const levar = (e) => {
+    const novo = limparParaFirestore(e);
+    novo.caixa = caixa;
+    delete novo.ajustes; // os ajustes por tamanho eram da outra peça
+    return novo;
+  };
+  const origem = layoutPeca;
+  if (!layoutModo) {
+    const lista = elementosDaPeca(origem);
+    const i = lista.findIndex((e) => e.id === el.id);
+    if (i < 0) return;
+    const [e] = lista.splice(i, 1);
+    elementosDaPeca(destino).push(levar(e));
+    salvarLayout(true);
+  } else if (ehExtra(el.id)) {
+    const nivel = abrirNivelEditor();
+    if (!nivel) return;
+    const { prod, alvo } = nivel;
+    alvo.elementosExtras = alvo.elementosExtras || {};
+    [origem, destino].forEach((pid) => {
+      if (!alvo.elementosExtras[pid]) {
+        alvo.elementosExtras[pid] = layoutVersao ? limparParaFirestore(((prod.elementosExtras || {})[pid]) || []) : [];
+      }
+    });
+    const de = alvo.elementosExtras[origem];
+    const i = de.findIndex((e) => e.id === el.id);
+    if (i < 0) return;
+    const [e] = de.splice(i, 1);
+    alvo.elementosExtras[destino].push(levar(e));
+    if (!de.length && !layoutVersao) delete alvo.elementosExtras[origem];
+    nivel.gravar();
+  } else {
+    // Elemento do layout geral (ou do cliente) num time: só o ajuste daqui.
+    gravarCaixaLayout(el, m, atual);
+    renderizarPalcoLayout();
+    renderizarPainelLayout();
+    estadoSalvarLayout("Este elemento vem do layout geral: para levá-lo a outra peça, mude no layout geral.");
+    return;
+  }
+  layoutPeca = destino;
+  layoutElSel = el.id;
+  desenharEditorLayout();
+  estadoSalvarLayout("Movido para " + nomePecaProducao(destino));
+}
+
+function abrirPecaNoEditor(id) {
+  if (id === layoutPeca) return;
+  layoutPeca = id;
+  layoutElSel = "";
+  desenharEditorLayout();
 }
 
 function ajusteDaProducao(prod, pecaId, elId) {
@@ -3484,6 +3726,7 @@ function renderizarPalcoLayout() {
   palco.innerHTML = "";
   const m = medidasLayout();
   if (!m) {
+    desenharPrancha(palco, null);
     palco.style.width = "";
     palco.style.height = "";
     palco.innerHTML = `<p class="arte-palco-vazio">Sem molde de corte de "${escapeHtmlAdmin(nomePecaProducao(layoutPeca))}". Envie os moldes na aba <strong>Tamanhos</strong>.</p>`;
@@ -3493,6 +3736,7 @@ function renderizarPalcoLayout() {
   palco.style.width = dim.w * s + "px";
   palco.style.height = dim.h * s + "px";
   desenharReguas(palco, dim, s);
+  desenharPrancha(palco, m);
   const time = timeDaPrevia();
   const prod = producaoDoTime(time);
 
@@ -3502,6 +3746,12 @@ function renderizarPalcoLayout() {
     const fundo = ((layoutConfig.pecas.etiquetaTam || {}).fundoCmyk) || [0, 0, 0, 0];
     palco.insertAdjacentHTML("beforeend",
       `<div class="layout-fundo-etiqueta" style="position:absolute;inset:0;background:${cmykParaCss(fundo)}"></div>`);
+  }
+  // Na prancha o palco é transparente: o branco do molde só dentro do contorno.
+  if (m.prancha && m.molde.contorno) {
+    palco.insertAdjacentHTML("beforeend",
+      `<svg class="layout-arte" viewBox="0 0 ${dim.w.toFixed(2)} ${dim.h.toFixed(2)}" preserveAspectRatio="none"
+        style="left:0;top:0;width:${dim.w * s}px;height:${dim.h * s}px"><path d="${escAttr(m.molde.contorno)}" fill="#fff" /></svg>`);
   }
   // Cor base do time (camiseta lisa), recortada no molde.
   const corEd = m.molde.virtual ? null : EPS.corBaseDaPeca(prod, layoutPeca);
@@ -4653,6 +4903,7 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
           atual.y += guias.encaixar([atual.y, atual.y + atual.h / 2, atual.y + atual.h], "y");
         }
         if (copiar) estadoSalvarLayout("Soltando, faz uma cópia aqui (Alt)");
+        else marcarPecaDeDestino(m, atual);
       }
       mostrarMedidaSelecao(atual, Number(elT.rotacao) || 0, m.s);
       div.style.left = atual.x * m.s + "px";
@@ -4667,6 +4918,12 @@ function ligarArrasteLayout(div, alca, el, alcaGiro) {
       limparGuias();
       layoutArrastando = false;
       const mudou = atual.x !== ini.x || atual.y !== ini.y || atual.w !== ini.w || atual.h !== ini.h;
+      const destino = !canto && !copiar && mudou ? pecaDeDestino(m, atual) : null;
+      marcarPecaDeDestino(null);
+      if (destino) {
+        moverElementoParaPeca(el, m, atual, destino);
+        return;
+      }
       if (mudou && copiar && !canto) {
         // Alt+arrastar: a cópia fica onde soltou; o original não sai do lugar.
         duplicarElementoLayout(el, { x: (atual.x - ini.x) * m.base.w / m.dim.w, y: (atual.y - ini.y) * m.base.h / m.dim.h });
