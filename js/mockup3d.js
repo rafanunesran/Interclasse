@@ -38,9 +38,21 @@ const CAL = {
     cava: [[0.50, 0.255], [0.68, 0.262], [0.80, 0.285], [0.88, 0.30], [1.0, 0.30]],
     gola: { raio: 0.17, faixa: 0.028, yMin: 0.74 }
   },
+  // Oversize: a mesma malha da gola V deformada (mais larga e funda, ombro
+  // caído e manga mais comprida). A arte entra pela mesma projeção — as UVs
+  // são calculadas antes de deformar. Para trocar por um modelo próprio,
+  // ponha o .glb em img/mockup3d/ e o nome dele em `arquivo` (e calibre).
+  oversize: {
+    largura: 1.14, profundidade: 1.08, comprimento: 1.05,
+    mangaComprimento: 1.4, ombroCaido: [0.035, 0.05]
+  },
   // Altura em que a camiseta "flutua" acima do chão (a sombra fica embaixo).
   flutua: 0.05
 };
+
+// Modelos de camiseta do mockup (time.producao.modelo3d).
+const MODELOS = { golaV: "Gola V", oversize: "Oversize" };
+const modeloValido = (m) => (MODELOS[m] ? m : "golaV");
 
 const MAT = { frente: 0, costas: 1, mangaDir: 2, mangaEsq: 3, gola: 4 };
 
@@ -184,13 +196,51 @@ function prepararCamisa(geoOrig) {
   return novo;
 }
 
-async function modelos() {
+// Oversize a partir da gola V já preparada (regiões e UVs prontas): a
+// deformação é contínua (depende só da posição), então não rasga nas
+// costuras entre tronco e manga.
+function deformarOversize(geoBase) {
+  const c = CAL.camisa, d = CAL.oversize;
+  const geo = geoBase.clone();
+  const P = geo.attributes.position;
+  const ombro = new THREE.Vector2(...c.manga.ombro), barra = new THREE.Vector2(...c.manga.barra);
+  const eixo = new THREE.Vector2().subVectors(barra, ombro).normalize();
+  const suave = (t) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const ax = Math.abs(x), lado = x < 0 ? -1 : 1;
+    // Peso da manga: 0 no tronco, 1 na manga (passa suave pela cava).
+    const w = y > 0.4 ? suave((ax - (interpolar(c.cava, y) - 0.05)) / 0.09) * suave((y - 0.4) / 0.08) : 0;
+    let nx = x * d.largura, ny = y * d.comprimento;
+    const nz = z * d.profundidade;
+    if (w > 0) {
+      const ao = Math.max(0, (ax - ombro.x) * eixo.x + (y - ombro.y) * eixo.y);
+      const ext = ao * (d.mangaComprimento - 1) * w;
+      nx += lado * (eixo.x * ext + d.ombroCaido[0] * w);
+      ny += eixo.y * ext - d.ombroCaido[1] * w;
+    }
+    P.setXYZ(i, nx, ny, nz);
+  }
+  P.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  return geo;
+}
+
+const cacheModelosPorTipo = {};
+async function modelos(tipo) {
   if (!cacheModelos) {
     cacheModelos = carregarGlb(CAL.camisa.arquivo)
       .then((camisa) => ({ camisa: prepararCamisa(camisa) }))
       .catch((e) => { cacheModelos = null; throw e; });
   }
-  return cacheModelos;
+  const t = modeloValido(tipo);
+  if (t === "golaV") return cacheModelos;
+  if (!cacheModelosPorTipo[t]) {
+    cacheModelosPorTipo[t] = cacheModelos.then((m) => ({ camisa: deformarOversize(m.camisa) }))
+      .catch((e) => { delete cacheModelosPorTipo[t]; throw e; });
+  }
+  return cacheModelosPorTipo[t];
 }
 
 // ---------------- Materiais ----------------
@@ -335,22 +385,24 @@ function materiaisDaRenderizacao(pecas, opcoes) {
   return matsEmUso.mats;
 }
 
-function cenaDaVista(vista, mod) {
-  if (!cenasProntas[vista]) {
+function cenaDaVista(vista, mod, tipo) {
+  const chave = vista + ":" + modeloValido(tipo);
+  if (!cenasProntas[chave]) {
     const { cena, camera } = montar(vista, mod, []);
     const camisas = [];
     cena.traverse((o) => { if (o.isMesh && o.geometry === mod.camisa) camisas.push(o); });
-    cenasProntas[vista] = { cena, camera, camisas };
+    cenasProntas[chave] = { cena, camera, camisas };
   }
-  return cenasProntas[vista];
+  return cenasProntas[chave];
 }
 
 // Mesma assinatura do mockup em foto: devolve um canvas 1024 × 1536.
 async function renderizar(vista, pecas, opcoes) {
   if (!suportado()) throw new Error("Sem WebGL neste navegador.");
-  const mod = await modelos();
+  const tipo = (opcoes && opcoes.modelo) || (pecas && pecas.modelo);
+  const mod = await modelos(tipo);
   const mats = materiaisDaRenderizacao(pecas, opcoes);
-  const { cena, camera, camisas } = cenaDaVista(vista, mod);
+  const { cena, camera, camisas } = cenaDaVista(vista, mod, tipo);
   camisas.forEach((m) => { m.material = mats; });
   const r = renderer(1024, 1536);
   r.render(cena, camera);
@@ -369,8 +421,9 @@ function preparar() {
 async function visualizador(container, pecas, opcoes) {
   if (!suportado()) throw new Error("Sem WebGL neste navegador.");
   const op = opcoes || {};
-  const mod = await modelos();
-  const mats = materiais(pecas, op);
+  let tipo = modeloValido(op.modelo || (pecas && pecas.modelo));
+  const mod = await modelos(tipo);
+  let mats = materiais(pecas, op);
   const cena = new THREE.Scene();
   cena.background = fundoBege();
   luzes(cena);
@@ -436,8 +489,53 @@ async function visualizador(container, pecas, opcoes) {
   const aba = () => pedir();
   document.addEventListener("visibilitychange", aba);
   pedir();
+  // Vistas prontas (câmera em volta do alvo, na mesma distância).
+  const VISTAS = { frente: [0, 1], costas: [Math.PI, 1], mangaDir: [-Math.PI / 2, 1], mangaEsq: [Math.PI / 2, 1], gola: [0, 0.75] };
+  let animacao = 0;
   return {
+    // Troca a arte da camiseta (o editor manda as peças novas a cada mudança).
+    async atualizar(novas) {
+      const novoTipo = modeloValido(novas && novas.modelo);
+      if (novoTipo !== tipo) {
+        tipo = novoTipo;
+        const m = await modelos(tipo);
+        if (!ativo) return;
+        obj.traverse((o) => { if (o.isMesh) o.geometry = m.camisa; });
+      }
+      const antigos = mats;
+      mats = materiais(novas, op);
+      obj.traverse((o) => { if (o.isMesh) o.material = mats; });
+      antigos.forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); });
+      r.shadowMap.needsUpdate = true;
+      pedir();
+    },
+    // Gira a câmera (animado) para mostrar uma peça: frente, costas, mangas.
+    olhar(vista) {
+      const v = VISTAS[vista] || VISTAS.frente;
+      controles.autoRotate = false;
+      const dist = camera.position.distanceTo(controles.target);
+      const rel = camera.position.clone().sub(controles.target);
+      const a0 = Math.atan2(rel.x, rel.z), y0 = rel.y;
+      let a1 = v[0];
+      while (a1 - a0 > Math.PI) a1 -= 2 * Math.PI;
+      while (a1 - a0 < -Math.PI) a1 += 2 * Math.PI;
+      const y1 = vista === "gola" ? dist * 0.55 : 0.05;
+      const t0 = performance.now();
+      cancelAnimationFrame(animacao);
+      const passo = (t) => {
+        const k = Math.min(1, (t - t0) / 450), e = 1 - Math.pow(1 - k, 3);
+        const a = a0 + (a1 - a0) * e, y = y0 + (y1 - y0) * e;
+        const hz = Math.sqrt(Math.max(0.01, dist * dist - y * y));
+        camera.position.set(controles.target.x + hz * Math.sin(a), controles.target.y + y, controles.target.z + hz * Math.cos(a));
+        camera.lookAt(controles.target);
+        pedir();
+        if (k < 1 && ativo) animacao = requestAnimationFrame(passo);
+      };
+      animacao = requestAnimationFrame(passo);
+    },
+    girar(ligar) { controles.autoRotate = !!ligar; pedir(); },
     destruir() {
+      cancelAnimationFrame(animacao);
       ativo = false;
       if (pedido) cancelAnimationFrame(pedido);
       if (obs) obs.disconnect();
@@ -451,6 +549,6 @@ async function visualizador(container, pecas, opcoes) {
   };
 }
 
-const Mockup3D = { renderizar, visualizador, suportado, preparar, CAL };
+const Mockup3D = { renderizar, visualizador, suportado, preparar, CAL, MODELOS };
 window.Mockup3D = Mockup3D;
 export default Mockup3D;

@@ -3266,3 +3266,54 @@ header.topo nav .btn-instalar svg { width: 16px; height: 16px; }
 .tema-escuro .laco-selecao { border-color: var(--acento); background: rgba(255, 91, 34, 0.1); }
 .tema-escuro .estudio-atalhos { border-color: #3f3f46; color: #a1a1aa; }
 .tema-escuro .estudio-atalhos:hover { color: #fff; border-color: #71717a; }
+
+/* ---------------- Editor: molde e prévia 3D lado a lado ---------------- */
+.estudio-vistas { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: #26272d; align-self: center; }
+.estudio-vistas button { margin: 0; padding: 5px 11px; border-radius: 7px; background: transparent; color: #9ca3af; font-size: 0.8rem; font-weight: 600; }
+.estudio-vistas button:hover { color: #fff; }
+.estudio-vistas button.ativo { background: #3a3b43; color: #fff; }
+.estudio-3d {
+  display: none; position: relative; overflow: hidden; border-radius: 14px; border: 1px solid #2c2d34; background: #24252b;
+  min-height: 620px; position: sticky; top: calc(var(--altura-topo-admin, 0px) + 12px);
+}
+.estudio-3d-slot, .estudio-3d-vivo { position: absolute; inset: 0; }
+.estudio-3d-vivo canvas { display: block; }
+.estudio-3d-titulo {
+  position: absolute; left: 12px; top: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 999px; background: rgba(26, 27, 32, 0.78); color: #e5e7eb; font-size: 0.78rem; font-weight: 600;
+}
+.estudio-3d-ao-vivo { font-style: normal; color: #86efac; font-weight: 600; }
+.estudio-3d-ao-vivo::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; margin: 0 4px 1px 2px; }
+.estudio-3d-modelo {
+  position: absolute; right: 10px; top: 8px; z-index: 2; display: inline-flex !important; align-items: center; gap: 6px; margin: 0 !important;
+  padding: 3px 4px 3px 10px; border-radius: 999px; background: rgba(26, 27, 32, 0.78); color: #e5e7eb; font-size: 0.78rem;
+}
+.estudio-3d-modelo select { margin: 0; padding: 3px 8px !important; height: auto !important; font-size: 0.78rem !important; border-radius: 999px; background: #2c2d34; color: #fff; border: 1px solid #3a3b43; }
+.estudio-3d-msg { position: absolute; left: 0; right: 0; top: 46%; margin: 0; text-align: center; color: #6b5a42; font-size: 0.85rem; z-index: 1; pointer-events: none; padding: 0 16px; }
+.estudio-3d-barra {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 2; display: flex; gap: 2px; padding: 4px;
+  border-radius: 12px; background: rgba(26, 27, 32, 0.85); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); max-width: calc(100% - 20px);
+}
+.estudio-3d-barra button { margin: 0; padding: 6px 10px; border-radius: 8px; background: transparent; color: #d1d5db; font-size: 0.78rem; white-space: nowrap; display: inline-flex; align-items: center; }
+.estudio-3d-barra button:hover { background: #2c2d34; color: #fff; }
+.estudio-3d-barra button.ativo { background: var(--acento, var(--azul)); color: #fff; }
+
+.estudio-corpo.vista-dividido, .tema-escuro .estudio-corpo.vista-dividido { grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr) 300px; }
+.estudio-corpo.vista-3d, .tema-escuro .estudio-corpo.vista-3d { grid-template-columns: minmax(0, 1fr) 300px; }
+.estudio-corpo.vista-dividido .estudio-3d, .estudio-corpo.vista-3d .estudio-3d { display: block; }
+.estudio-corpo.vista-3d .estudio-canvas { display: none; }
+.estudio-corpo.vista-3d .estudio-3d { min-height: 680px; }
+@media (max-width: 1250px) {
+  .estudio-corpo.vista-dividido, .tema-escuro .estudio-corpo.vista-dividido { grid-template-columns: minmax(0, 1fr) 300px; }
+  .estudio-corpo.vista-dividido .estudio-3d { grid-column: 1; grid-row: 2; position: relative; top: 0; min-height: 440px; }
+  .estudio-corpo.vista-dividido .estudio-painel { grid-column: 2; grid-row: 1 / span 2; }
+}
+@media (max-width: 900px) {
+  .estudio-corpo.vista-dividido, .tema-escuro .estudio-corpo.vista-dividido,
+  .estudio-corpo.vista-3d, .tema-escuro .estudio-corpo.vista-3d { grid-template-columns: 1fr; }
+  .estudio-corpo.vista-dividido .estudio-3d { grid-row: auto; min-height: 380px; }
+  .estudio-corpo.vista-dividido .estudio-painel { grid-column: auto; grid-row: auto; }
+}
+/* Dividido: o editor usa a largura toda da janela (o molde e o 3D precisam de espaço). */
+main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-dividido),
+main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-width: min(1760px, calc(100vw - 32px)); }

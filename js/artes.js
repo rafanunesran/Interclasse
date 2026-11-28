@@ -1962,6 +1962,8 @@ async function pecasParaMockup(time, timeId, tam, amostra) {
     return [id, peca];
   }));
   prontas.forEach((x) => { if (x) saida[x[0]] = x[1]; });
+  // Modelo 3D da camiseta (gola V ou oversize), escolhido no editor.
+  saida.modelo = producaoDoTime(time).modelo3d || "";
   let foto = null;
   Object.defineProperty(saida, "prepararFoto", {
     enumerable: false,
@@ -2084,7 +2086,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261112e";
+const VERSAO_MOCKUP3D = "20261128a";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2806,6 +2808,8 @@ function desenharEditorLayout() {
         <label class="campo-inline">Apelido de teste <input type="text" data-amostra="nomeCamiseta" value="${escAttr(amostraLayout.nomeCamiseta)}" /></label>
         <label class="campo-inline">Nº <input type="text" data-amostra="numero" value="${escAttr(amostraLayout.numero)}" class="input-curto" /></label>
         <span class="estudio-espaco"></span>
+        <span class="estudio-vistas" role="group" aria-label="Vista do editor">${[["molde", "Molde"], ["dividido", "Dividido"], ["3d", "3D"]].map(([v, t]) =>
+          `<button type="button" data-vista-editor="${v}" class="${vistaEditor === v ? "ativo" : ""}" aria-pressed="${vistaEditor === v}" title="${v === "dividido" ? "Molde e camiseta 3D lado a lado" : v === "3d" ? "Só a camiseta 3D" : "Só o molde"}">${t}</button>`).join("")}</span>
         <span class="estudio-historico">
           <button type="button" data-historico="desfazer" title="Desfazer (Ctrl+Z)" aria-label="Desfazer">${icone("undo-2")}</button>
           <button type="button" data-historico="refazer" title="Refazer (Ctrl+Y)" aria-label="Refazer">${icone("redo-2")}</button>
@@ -2820,7 +2824,7 @@ function desenharEditorLayout() {
         : cid
         ? `${icone("pencil")} Editando a arte do cliente <strong>${escapeHtmlAdmin(nomeClienteArte(cid))}</strong>: o que mudar ou adicionar aqui vale só para os times deste cliente — os outros clientes não veem nada disto. Cada time ainda pode ter o ajuste próprio por cima.`
         : `${icone("pencil")} Editando <strong>${nomeTime}</strong>: o que mudar ou adicionar aqui vale só para este time. O resto segue ${cimaDoTime}.${linkCliente}`}</p>`}
-      <div class="estudio-corpo">
+      <div class="estudio-corpo vista-${vistaEditor}">
         <div class="estudio-canvas">
           ${`<div class="estudio-ferramentas" role="toolbar" aria-label="${layoutModo ? "Adicionar só neste time" : "Adicionar à peça"}">
             ${layoutPeca === "etiquetaTam" ? `
@@ -2852,6 +2856,16 @@ function desenharEditorLayout() {
             </span>
             <button type="button" class="estudio-atalhos" data-l="atalhos" title="Atalhos do teclado (?)" aria-label="Atalhos do teclado">?</button>
           </div>
+        </div>
+        <div class="estudio-3d">
+          <div class="estudio-3d-slot"></div>
+          <span class="estudio-3d-titulo">${icone("rotate-3d")} Prévia 3D <i class="estudio-3d-ao-vivo">ao vivo</i></span>
+          <label class="estudio-3d-modelo" title="${modoTime() ? "Modelo da camiseta deste time (vale também na prévia do cliente)" : "Modelo da camiseta na prévia (cada time guarda o seu)"}">${icone("shirt")}
+            <select data-modelo3d aria-label="Modelo da camiseta">${[["golaV", "Gola V"], ["oversize", "Oversize"]].map(([v, t]) =>
+              `<option value="${v}"${modelo3dNoEditor() === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+          <p class="estudio-3d-msg" aria-live="polite"></p>
+          <div class="estudio-3d-barra" role="group" aria-label="Olhar a camiseta">${[["frente", "Frente"], ["costas", "Costas"], ["mangaDir", "Manga D"], ["mangaEsq", "Manga E"]].map(([v, t]) =>
+            `<button type="button" data-olhar="${v}">${t}</button>`).join("")}<button type="button" data-girar3d title="Girar sozinha">${icone("rotate-cw")}</button></div>
         </div>
         <aside class="arte-painel estudio-painel" id="layoutPainel"></aside>
       </div>
@@ -2940,9 +2954,150 @@ function desenharEditorLayout() {
   elEditorLayout.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => adicionarElementoLayout(b.dataset.add)));
   q('[data-l="teste"]').onclick = baixarEpsDeTesteLayout;
   q('[data-l="atalhos"]').onclick = mostrarAtalhosEditor;
+  ligarVista3dEditor();
 
   renderizarPalcoLayout();
   renderizarPainelLayout();
+}
+
+// ---------------- Prévia 3D ao vivo, ao lado do molde ----------------
+// Como no BlankBuilder: o molde (faca) de um lado e a camiseta 3D do outro,
+// redesenhada sozinha a cada mudança. O visualizador é criado uma vez e
+// sobrevive aos redesenhos do editor (o elemento muda de lugar, o WebGL fica).
+let vistaEditor = lerPrefEditor("vista", "dividido"); // "molde" | "dividido" | "3d"
+const editor3d = { el: null, vivo: null, montando: null, pecas: null, vez: 0, timer: 0, peca: "" };
+
+function lerPrefEditor(k, padrao) {
+  try { return localStorage.getItem("editorArte." + k) || padrao; } catch (e) { return padrao; }
+}
+function gravarPrefEditor(k, v) {
+  try { localStorage.setItem("editorArte." + k, v); } catch (e) { /* sem armazenamento: só nesta visita */ }
+}
+
+function ligarVista3dEditor() {
+  if (!elEditorLayout) return;
+  elEditorLayout.querySelectorAll("[data-vista-editor]").forEach((b) => {
+    b.onclick = () => mudarVistaEditor(b.dataset.vistaEditor);
+  });
+  elEditorLayout.querySelectorAll("[data-olhar]").forEach((b) => {
+    b.onclick = () => { if (editor3d.vivo) editor3d.vivo.olhar(b.dataset.olhar); };
+  });
+  const selModelo = elEditorLayout.querySelector("[data-modelo3d]");
+  if (selModelo) selModelo.onchange = () => mudarModelo3dEditor(selModelo.value);
+  const gira = elEditorLayout.querySelector("[data-girar3d]");
+  if (gira) {
+    gira.onclick = () => {
+      if (!editor3d.vivo) return;
+      gira.classList.toggle("ativo");
+      editor3d.vivo.girar(gira.classList.contains("ativo"));
+    };
+  }
+  agendar3dEditor(0);
+}
+
+function mudarVistaEditor(v) {
+  vistaEditor = v;
+  gravarPrefEditor("vista", v);
+  if (!elEditorLayout) return;
+  const corpo = elEditorLayout.querySelector(".estudio-corpo");
+  if (corpo) corpo.className = "estudio-corpo vista-" + v;
+  elEditorLayout.querySelectorAll("[data-vista-editor]").forEach((b) => {
+    b.classList.toggle("ativo", b.dataset.vistaEditor === v);
+    b.setAttribute("aria-pressed", String(b.dataset.vistaEditor === v));
+  });
+  renderizarPalcoLayout(); // o molde muda de largura
+  agendar3dEditor(0);
+}
+
+// Modelo 3D da camiseta (gola V ou oversize): o do time aberto (ou o da
+// prévia); sem time, a última escolha neste navegador.
+function modelo3dNoEditor() {
+  const t = timeDaPrevia();
+  const doTime = t && producaoDoTime(t).modelo3d;
+  return doTime || lerPrefEditor("modelo3d", "golaV");
+}
+
+async function mudarModelo3dEditor(modelo) {
+  gravarPrefEditor("modelo3d", modelo);
+  const timeId = modoTime();
+  const time = timeId && estadoTimes[timeId] && estadoTimes[timeId].time;
+  if (time) {
+    // Fica no time (a prévia do cliente e o 3D da página do pedido usam).
+    const prod = limparParaFirestore(producaoDoTime(time));
+    if (modelo === "golaV") delete prod.modelo3d; else prod.modelo3d = modelo;
+    estadoSalvarLayout("Salvando o modelo…");
+    try {
+      await gravarProducaoTime(timeId, prod);
+      estadoSalvarLayout(`✓ Modelo ${modelo === "oversize" ? "Oversize" : "Gola V"} no time`);
+    } catch (e) {
+      console.error(e);
+      estadoSalvarLayout("⚠️ Erro ao salvar o modelo");
+    }
+  }
+  agendar3dEditor(0);
+}
+
+// A peça que a câmera mostra quando se abre uma peça no molde.
+function vista3dDaPeca(pecaId) {
+  return { costas: "costas", mangaDir: "mangaDir", mangaEsq: "mangaEsq", gola: "gola", reforcoOmbro: "costas" }[pecaId] || "frente";
+}
+
+function agendar3dEditor(espera) {
+  if (vistaEditor === "molde") return;
+  clearTimeout(editor3d.timer);
+  editor3d.timer = setTimeout(atualizar3dEditor, espera == null ? 300 : espera);
+}
+
+async function atualizar3dEditor() {
+  if (!elEditorLayout || vistaEditor === "molde" || editorEscondido()) return;
+  const slot = elEditorLayout.querySelector(".estudio-3d-slot");
+  const msg = elEditorLayout.querySelector(".estudio-3d-msg");
+  if (!slot) return;
+  if (!editor3d.el) {
+    editor3d.el = document.createElement("div");
+    editor3d.el.className = "estudio-3d-vivo";
+  }
+  if (editor3d.el.parentElement !== slot) slot.appendChild(editor3d.el);
+  const vez = ++editor3d.vez;
+  // Sem time escolhido (layout geral): a camiseta branca com o que não
+  // depende do time (formas, imagens próprias).
+  const time = timeDaPrevia() || { nome: "TIME", producao: {} };
+  const timeId = modoTime() || layoutTimePrevia || "";
+  const tam = layoutPeca === "etiquetaTam" || EPS.PECAS_VIRTUAIS[layoutPeca] ? (moldesConfig.tamanhoBase || tamanhoDoEditor()) : tamanhoDoEditor();
+  if (!editor3d.vivo && msg) msg.textContent = "Montando a camiseta 3D…";
+  try {
+    const [M, pecasTime] = await Promise.all([obterMockup3D(), pecasDaPrevia(time, timeId, tam, { ...amostraLayout })]);
+    if (vez !== editor3d.vez) return;
+    // Sem modelo gravado no time, vale a escolha do seletor (uma cópia rasa:
+    // as peças em cache são de todos).
+    const modelo = modelo3dNoEditor();
+    const pecas = pecasTime.modelo === modelo ? pecasTime
+      : (editor3d.base === pecasTime && editor3d.pecas && editor3d.pecas.modelo === modelo ? editor3d.pecas : { ...pecasTime, modelo });
+    editor3d.base = pecasTime;
+    if (!M.suportado()) throw new Error("Este navegador não tem WebGL — a prévia 3D não abre.");
+    if (!editor3d.vivo) {
+      if (!editor3d.montando) {
+        editor3d.montando = M.visualizador(editor3d.el, pecas, { girar: false });
+        editor3d.pecas = pecas;
+      }
+      const v = await editor3d.montando;
+      editor3d.montando = null;
+      editor3d.vivo = v;
+    }
+    if (editor3d.pecas !== pecas) {
+      editor3d.pecas = pecas;
+      editor3d.vivo.atualizar(pecas);
+    }
+    if (editor3d.peca !== layoutPeca) {
+      editor3d.peca = layoutPeca;
+      editor3d.vivo.olhar(vista3dDaPeca(layoutPeca));
+    }
+    if (msg) msg.textContent = "";
+  } catch (e) {
+    console.warn(e);
+    editor3d.montando = null;
+    if (msg && vez === editor3d.vez) msg.textContent = e.message || "Não foi possível montar a prévia 3D.";
+  }
 }
 
 // Medidas do molde mostrado e do molde base (mm) e a escala do palco.
@@ -3198,6 +3353,7 @@ function renderizarPalcoLayout() {
     ligarArrasteLayout(div, alca, elGeral, alcaGiro);
     palco.appendChild(div);
   });
+  agendar3dEditor();
 }
 
 // Setas do teclado: movem o elemento selecionado 1 mm (Shift: 10 mm). O
