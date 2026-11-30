@@ -1194,6 +1194,28 @@ function amostraDaFonteHtml(time) {
   return `<svg viewBox="0 0 120 22" class="producao-fonte-amostra" role="img" aria-label="Amostra da fonte"><path d="${caminhoSvg(l.comandos, 1)}" fill="#111827"/></svg>`;
 }
 
+// Aviso, no espaço da fonte, dos caracteres que ela não tem — só aparece
+// quando falta algo. Confere os nomes e números do time e, para avisar antes
+// de a lista chegar, os acentos do português e os algarismos.
+function avisoGlifosHtml(time, timeId) {
+  const fonte = fonteProntaDoTime(time);
+  if (!fonte) return "";
+  const alunos = (estadoTimes[timeId] && estadoTimes[timeId].alunos) || [];
+  const textosDe = (a) => [a.nomeCamiseta || a.nome || "", a.numero == null ? "" : String(a.numero)];
+  const d = EPS.diagnosticoTexto(fonte, [...alunos.flatMap(textosDe), "ÁÂÃÉÊÍÓÔÕÚÇ 0123456789"]);
+  if (!d) return "";
+  const curto = { composto: "montado com o acento da fonte", semAcento: "sai sem acento", outraCaixa: "usa a letra da outra caixa", falta: "fica em branco, troque a fonte" };
+  const frases = EPS.resumoDiagnostico(d);
+  return ["composto", "semAcento", "outraCaixa", "falta"].filter((m) => d[m].length).map((m, i) => {
+    const atingidos = alunos.filter((a) => textosDe(a).some((t) => {
+      const T = t.normalize("NFC").toLocaleUpperCase("pt-BR");
+      return d[m].some((c) => T.includes(c));
+    })).map((a) => a.nomeCamiseta || a.nome || String(a.numero));
+    const titulo = frases[i] + (atingidos.length ? ` No time: ${atingidos.join(", ")}.` : "");
+    return `<span class="producao-slot-ppi ${m === "falta" ? "ruim" : "baixo"}" title="${escAttr(titulo)}">⚠️ Sem ${escapeHtmlAdmin(d[m].join(" "))}: ${curto[m]}${atingidos.length ? ` (${atingidos.length} no time)` : ""}</span>`;
+  }).join("");
+}
+
 // `herdado`: numa versão, o arquivo da oficial que vale no lugar.
 function criarSlotProducao(timeId, slot, titulo, atual, formato, herdado) {
   const gol = versaoEditando(timeId);
@@ -1220,7 +1242,7 @@ function criarSlotProducao(timeId, slot, titulo, atual, formato, herdado) {
       : atual ? `${atual.nome ? `<span class="producao-slot-nome" title="${escAttr(atual.nome)}">${escapeHtmlAdmin(atual.nome)}</span>` : ""}<span>${escapeHtmlAdmin(atual.info || "")}</span>` +
         (atual.incompleto ? '<span class="producao-slot-ppi ruim" title="Uma parte do arquivo não foi gravada no envio — a folha não sai com ele">⚠️ Arquivo incompleto — envie de novo</span>' : "") +
         (atual.ppi ? `<span class="producao-slot-ppi ${atual.ppi.nivel}" title="Resolução real da arte em cada tamanho (ela é esticada para cobrir o molde)">${escapeHtmlAdmin(atual.ppi.texto)}${atual.ppi.nivel ? (atual.ppi.nivel === "ruim" ? " — baixo demais" : " — baixo para impressão") : ""}</span>` : "")
-        : herdado ? "Usa o da oficial" : "Nenhum arquivo"}</div>`;
+        : herdado ? "Usa o da oficial" : "Nenhum arquivo"}${mostrar && mostrar.fonte && !andamento ? avisoGlifosHtml(timeNaVariante(time, gol), timeId) : ""}</div>`;
   const acoes = document.createElement("div");
   acoes.className = "producao-slot-acoes";
   const env = document.createElement("button");
@@ -2114,7 +2136,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261130d";
+const VERSAO_MOCKUP3D = "20261130e";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);

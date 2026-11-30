@@ -87,6 +87,203 @@ const EPS = (function () {
     return font.unitsPerEm * 0.7;
   }
 
+  // ---------------- Caracteres que a fonte não tem ----------------
+  // Muita fonte decorativa vem sem acento (Ã, Ç…) ou até sem números. Em vez
+  // de deixar o buraco ("JO O"), cada caractere que falta é resolvido assim:
+  //   1. "composto": a letra base da própria fonte com o acento da fonte por
+  //      cima (ou a cedilha por baixo), centralizado nela;
+  //   2. "semAcento": a fonte não tem nem o acento → sai só a letra base;
+  //   3. "outraCaixa": a fonte só tem a letra na outra caixa (A/a);
+  //   4. "falta": nada disso (ex.: número que a fonte não tem) → fica o espaço.
+  // `diagnosticoTexto` conta o que aconteceu, para o aviso na tela e na folha.
+
+  // Acento combinante (NFD) → caracteres que a fonte pode ter para ele: o
+  // próprio combinante e as versões soltas (as "modificadoras" primeiro, que
+  // ficam na altura certa; o ASCII ^ ~ ` por último).
+  const ACENTOS_SOLTOS = {
+    "̀": ["̀", "ˋ", "`"],          // grave
+    "́": ["́", "´", "ˊ"],          // agudo
+    "̂": ["̂", "ˆ", "^"],          // circunflexo
+    "̃": ["̃", "˜", "~"],          // til
+    "̈": ["̈", "¨"],                     // trema
+    "̊": ["̊", "˚", "°"],          // anel
+    "̌": ["̌", "ˇ"],                     // caron
+    "̧": ["̧", "¸", ","]                 // cedilha (embaixo)
+  };
+  const ACENTO_EMBAIXO = { "̧": true };
+
+  function glifoUtil(font, ch) {
+    const i = font.charToGlyphIndex ? font.charToGlyphIndex(ch) : 0;
+    if (!(i > 0)) return null;
+    const g = font.glyphs.get(i);
+    if (!g) return null;
+    // Algumas fontes de demonstração mapeiam o caractere para um glifo vazio.
+    if (!/\s/.test(ch)) {
+      const p = g.getPath(0, 0, font.unitsPerEm);
+      if (!p.commands.length) return null;
+    }
+    return g;
+  }
+
+  // Comandos de um glifo em unidades da fonte (y para baixo, base em 0).
+  function comandosDoGlifo(font, g) {
+    return g.getPath(0, 0, font.unitsPerEm).commands;
+  }
+
+  function caixaDeComandos(cmds) {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    cmds.forEach((c) => {
+      ["", "1", "2"].forEach((s) => {
+        const x = c["x" + s], y = c["y" + s];
+        if (x == null) return;
+        if (x < x1) x1 = x; if (x > x2) x2 = x;
+        if (y < y1) y1 = y; if (y > y2) y2 = y;
+      });
+    });
+    return isFinite(x1) ? { x1, y1, x2, y2 } : null;
+  }
+
+  // Monta a letra com acento a partir dos glifos da fonte (unidades da fonte,
+  // y para baixo). Devolve os comandos ou null.
+  function comporComAcento(font, base, marcas) {
+    const cmdsBase = comandosDoGlifo(font, base);
+    const bb = caixaDeComandos(cmdsBase);
+    if (!bb) return null;
+    const cap = alturaMaiusculas(font);
+    const folga = cap * 0.07;
+    let topo = bb.y1, fundo = bb.y2; // y para baixo: y1 é o topo
+    const saida = cmdsBase.slice();
+    for (const m of marcas) {
+      const opcoes = ACENTOS_SOLTOS[m];
+      if (!opcoes) return null;
+      let gm = null;
+      for (const ch of opcoes) { gm = glifoUtil(font, ch); if (gm) break; }
+      if (!gm) return null;
+      let cm = comandosDoGlifo(font, gm);
+      let mb = caixaDeComandos(cm);
+      if (!mb) return null;
+      // Acento grande demais (o "~" do teclado em algumas fontes): reduz.
+      const alturaMax = cap * (ACENTO_EMBAIXO[m] ? 0.3 : 0.28);
+      const larguraMax = (bb.x2 - bb.x1) * 0.9;
+      const k = Math.min(1, alturaMax / Math.max(1, mb.y2 - mb.y1), larguraMax / Math.max(1, mb.x2 - mb.x1));
+      const cxBase = (bb.x1 + bb.x2) / 2, cxM = (mb.x1 + mb.x2) / 2;
+      let dy;
+      if (ACENTO_EMBAIXO[m]) dy = (fundo - cap * 0.02) - mb.y1 * k; // cola embaixo
+      else dy = (topo - folga) - mb.y2 * k;                        // em cima, com folga
+      cm = cm.map((c) => {
+        const n = { type: c.type };
+        ["", "1", "2"].forEach((s) => {
+          if (c["x" + s] == null) return;
+          n["x" + s] = cxBase + (c["x" + s] - cxM) * k;
+          n["y" + s] = c["y" + s] * k + dy;
+        });
+        return n;
+      });
+      mb = caixaDeComandos(cm);
+      if (ACENTO_EMBAIXO[m]) fundo = mb.y2; else topo = mb.y1;
+      saida.push(...cm);
+    }
+    return saida;
+  }
+
+  const cacheResolucao = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+  // Como um caractere sai nesta fonte:
+  // { modo: "ok"|"composto"|"semAcento"|"outraCaixa"|"falta", glifo, comandos?, avanco }
+  function resolverCaractere(font, ch) {
+    let mapa = cacheResolucao && cacheResolucao.get(font);
+    if (!mapa) { mapa = new Map(); if (cacheResolucao) cacheResolucao.set(font, mapa); }
+    if (mapa.has(ch)) return mapa.get(ch);
+    let r;
+    const g = glifoUtil(font, ch);
+    if (g || /\s/.test(ch)) {
+      r = { modo: "ok", glifo: g || null, avanco: g ? g.advanceWidth || 0 : font.unitsPerEm * 0.25 };
+    } else {
+      const partes = Array.from(ch.normalize("NFD"));
+      const letra = partes[0];
+      const marcas = partes.slice(1);
+      const outra = (c) => { const o = c === c.toLocaleUpperCase("pt-BR") ? c.toLocaleLowerCase("pt-BR") : c.toLocaleUpperCase("pt-BR"); return o !== c && o.length === c.length ? o : null; };
+      let base = marcas.length ? glifoUtil(font, letra) : null;
+      let trocouCaixa = false;
+      if (marcas.length && !base && outra(letra)) { base = glifoUtil(font, outra(letra)); trocouCaixa = !!base; }
+      const comp = base ? comporComAcento(font, base, marcas) : null;
+      if (comp) r = { modo: trocouCaixa ? "outraCaixa" : "composto", glifo: base, comandos: comp, avanco: base.advanceWidth || 0 };
+      else if (base) r = { modo: trocouCaixa ? "outraCaixa" : "semAcento", glifo: base, avanco: base.advanceWidth || 0 };
+      else {
+        const o = outra(ch) && glifoUtil(font, outra(ch));
+        if (o) r = { modo: "outraCaixa", glifo: o, avanco: o.advanceWidth || 0 };
+        else {
+          // Nada a fazer: deixa o espaço do glifo vazio da fonte (.notdef).
+          const nd = font.glyphs.get(0);
+          r = { modo: "falta", glifo: null, avanco: (nd && nd.advanceWidth) || font.unitsPerEm * 0.5 };
+        }
+      }
+    }
+    mapa.set(ch, r);
+    return r;
+  }
+
+  // Texto como ele sai na fonte (maiúsculas e NFC, como no layoutTexto).
+  function textoNormalizado(texto, maiusculas) {
+    let t = String(texto == null ? "" : texto).normalize("NFC").trim();
+    if (maiusculas !== false) t = t.toLocaleUpperCase("pt-BR");
+    return t;
+  }
+
+  // Caracteres do texto que a fonte não tem, por como foram resolvidos:
+  // { composto: [...], semAcento: [...], outraCaixa: [...], falta: [...] }
+  // (sem repetição). `null` quando a fonte tem tudo.
+  // `texto` pode ser uma lista de textos (todos os nomes do time, por exemplo).
+  function diagnosticoTexto(font, texto, maiusculas) {
+    if (!font) return null;
+    const textos = Array.isArray(texto) ? texto : [texto];
+    const t = textos.map((x) => textoNormalizado(x, maiusculas)).join("");
+    const d = { composto: [], semAcento: [], outraCaixa: [], falta: [] };
+    let algum = false;
+    Array.from(t).forEach((ch) => {
+      const r = resolverCaractere(font, ch);
+      if (r.modo === "ok" || d[r.modo].includes(ch)) return;
+      d[r.modo].push(ch);
+      algum = true;
+    });
+    return algum ? d : null;
+  }
+
+  // Frases do aviso para um diagnóstico (lista vazia se a fonte tem tudo).
+  function resumoDiagnostico(d) {
+    if (!d) return [];
+    const lista = (a) => a.map((c) => `“${c}”`).join(", ");
+    const semAc = (c) => c.normalize("NFD")[0];
+    const frases = [];
+    if (d.composto.length) frases.push(`A fonte não tem ${lista(d.composto)}: o sistema monta com a letra e o acento da própria fonte.`);
+    if (d.semAcento.length) frases.push(`A fonte não tem ${lista(d.semAcento)} nem o acento: sai sem acento (${d.semAcento.map((c) => `${c} → ${semAc(c)}`).join(", ")}).`);
+    if (d.outraCaixa.length) frases.push(`A fonte não tem ${lista(d.outraCaixa)}: sai com a letra da outra caixa (maiúscula/minúscula).`);
+    if (d.falta.length) frases.push(`A fonte não tem ${lista(d.falta)} e não dá para montar: fica um espaço no lugar. Troque a fonte ou o texto.`);
+    return frases;
+  }
+
+  // Glifos do texto prontos para o layout: { glifo (para o kerning), avanco,
+  // comandos (unidades da fonte, y para baixo) }. Os trechos que a fonte tem
+  // vão pelo stringToGlyphs (mantém ligaduras e substituições da fonte).
+  function glifosDoTexto(font, t) {
+    const upm = font.unitsPerEm;
+    const saida = [];
+    let trecho = "";
+    const fechar = () => {
+      if (!trecho) return;
+      font.stringToGlyphs(trecho).forEach((g) => saida.push({ glifo: g, avanco: g.advanceWidth || 0, comandos: g.getPath(0, 0, upm).commands }));
+      trecho = "";
+    };
+    Array.from(t).forEach((ch) => {
+      const r = resolverCaractere(font, ch);
+      if (r.modo === "ok") { trecho += ch; return; }
+      fechar();
+      saida.push({ glifo: r.glifo, avanco: r.avanco, comandos: r.comandos || (r.glifo ? r.glifo.getPath(0, 0, upm).commands : []) });
+    });
+    fechar();
+    return saida;
+  }
+
   // Desenha o texto dentro de uma caixa (w × h mm) e devolve o contorno das
   // letras como comandos de caminho, em mm e relativos ao canto de cima da
   // caixa. A caixa é o LIMITE: texto comprido encolhe (ou é comprimido na
@@ -102,22 +299,24 @@ const EPS = (function () {
   //   espacamento  — espaço extra entre letras, em fração do corpo (ex. 0.05)
   function layoutTexto(font, texto, caixa, opcoes) {
     const op = opcoes || {};
-    let t = String(texto == null ? "" : texto).trim();
-    if (op.maiusculas !== false) t = t.toLocaleUpperCase("pt-BR");
+    const t = textoNormalizado(texto, op.maiusculas);
     if (!t || !(caixa.w > 0) || !(caixa.h > 0)) return { comandos: [], larguraMm: 0, alturaMm: 0 };
 
     const upm = font.unitsPerEm;
     const cap = alturaMaiusculas(font);
     const extra = (Number(op.espacamento) || 0) * upm;
-    const glifos = font.stringToGlyphs(t);
+    // Caracteres que a fonte não tem saem montados (letra + acento da fonte)
+    // ou sem o acento — ver resolverCaractere.
+    const glifos = glifosDoTexto(font, t);
 
     const posicoes = [];
     let x = 0;
     glifos.forEach((g, i) => {
       posicoes.push(x);
-      x += g.advanceWidth || 0;
+      x += g.avanco;
       if (i < glifos.length - 1) {
-        x += (font.getKerningValue ? font.getKerningValue(g, glifos[i + 1]) : 0) + extra;
+        const a = g.glifo, b = glifos[i + 1].glifo;
+        x += (a && b && font.getKerningValue ? font.getKerningValue(a, b) : 0) + extra;
       }
     });
     const larguraU = x;
@@ -147,10 +346,9 @@ const EPS = (function () {
     glifos.forEach((g, i) => {
       // getPath(x, y, corpo) com corpo = upm devolve unidades da fonte, com y
       // para baixo e a linha de base em y = 0.
-      const p = g.getPath(0, 0, upm);
       const X = (v) => x0 + (posicoes[i] + v) * escalaX;
       const Y = (v) => base + v * escalaY;
-      p.commands.forEach((c) => {
+      g.comandos.forEach((c) => {
         if (c.type === "M" || c.type === "L") comandos.push({ type: c.type, x: X(c.x), y: Y(c.y) });
         else if (c.type === "Q") comandos.push({ type: "Q", x1: X(c.x1), y1: Y(c.y1), x: X(c.x), y: Y(c.y) });
         else if (c.type === "C") {
@@ -1256,6 +1454,7 @@ const EPS = (function () {
     const posMolde = op.molde || "frente";
     const avisos = [];
     const avisar = (t) => { if (!avisos.includes(t)) avisos.push(t); };
+    const faltasFonte = new Map(); // "modo|caractere" → nomes com ele
     const prod = (time && time.producao) || {};
     const ajustes = prod.layoutAjustes || {};
     const pecasIds = op.pecas || Object.keys((layout && layout.pecas) || {});
@@ -1382,6 +1581,14 @@ const EPS = (function () {
           const valor = textoDoCampo(el, cam);
           if (!String(valor).trim()) return;
           const l = textoDoElemento(rec.fonte, valor, caixa, el);
+          const diag = diagnosticoTexto(rec.fonte, valor, el.maiusculas);
+          if (diag) {
+            Object.keys(diag).forEach((modo) => diag[modo].forEach((ch) => {
+              const k = modo + "|" + ch;
+              if (!faltasFonte.has(k)) faltasFonte.set(k, new Set());
+              faltasFonte.get(k).add(String(valor).trim());
+            }));
+          }
           if (!l.comandos.length) return;
           const c1 = Number(el.contornoMm) || 0, c2 = Number(el.contorno2Mm) || 0;
           const sombra = sombraDoElemento(el);
@@ -1443,6 +1650,24 @@ const EPS = (function () {
         blocos.push({ w: tam.w, h, ops, contorno, borda, tira, rotulo: `${op.nomePeca ? op.nomePeca(pecaId) : pecaId} ${cam.tamanho}` });
       });
     });
+    // Caracteres que a fonte do time não tem: um aviso por jeito de resolver,
+    // com alguns dos nomes atingidos.
+    if (faltasFonte.size) {
+      const porModo = {};
+      faltasFonte.forEach((nomes, k) => {
+        const [modo, ch] = k.split("|");
+        const m = porModo[modo] = porModo[modo] || { chars: [], nomes: new Set() };
+        m.chars.push(ch);
+        nomes.forEach((n) => m.nomes.add(n));
+      });
+      const d = { composto: [], semAcento: [], outraCaixa: [], falta: [] };
+      Object.keys(porModo).forEach((modo) => { d[modo] = porModo[modo].chars; });
+      resumoDiagnostico(d).forEach((frase, i) => {
+        const modo = ["composto", "semAcento", "outraCaixa", "falta"].filter((m) => d[m].length)[i];
+        const nomes = [...porModo[modo].nomes];
+        avisar(`${frase} Nomes: ${nomes.slice(0, 6).join(", ")}${nomes.length > 6 ? ` e mais ${nomes.length - 6}` : ""}.`);
+      });
+    }
     return { blocos, avisos };
   }
 
@@ -2092,6 +2317,8 @@ const EPS = (function () {
     lerBoundingBox,
     tamanhoMmDoBbox,
     layoutTexto,
+    diagnosticoTexto,
+    resumoDiagnostico,
     elementosDaPecaNoTime,
     elementosDaCamiseta,
     identificacaoDaCamiseta,
