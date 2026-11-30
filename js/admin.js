@@ -90,11 +90,36 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") aoUsarPainel();
 });
 
-auth.onAuthStateChanged((user) => {
+auth.onAuthStateChanged(async (user) => {
+  // Papel na equipe (membros/{uid}); a conta master é sempre "dono".
+  const papel = user && !ehContaMaquina(user) ? await carregarPapelDaConta(user) : "";
+  // Produção: só as abas Produção e Kanban (as regras negam o resto).
+  if (papel === "producao") {
+    if (sessaoAdminExpirada()) { sairPorInatividade(); return; }
+    window.PAINEL_RESTRITO = true;
+    registrarAtividadeAdmin();
+    if (elEmailLogado) elEmailLogado.textContent = user.email;
+    restringirAbasDoPainel(["producao", "kanban"]);
+    elPainel.classList.remove("oculto");
+    if (!painelIniciado) {
+      painelIniciado = true;
+      aoCarregarScripts(() => {
+        escutarClientes();
+        escutarTimes();
+        carregarPainelConfig();
+        if (typeof escutarLevas === "function") escutarLevas();
+        if (typeof escutarTrabalhosNuvem === "function") escutarTrabalhosNuvem();
+        if (typeof escutarMoldes === "function") escutarMoldes();
+        if (typeof escutarLayout === "function") escutarLayout();
+      });
+    }
+    return;
+  }
   // Máquina da geração na nuvem: só o que a geração usa (as regras negam a
   // ela preços, movimentações e a lista de trabalhos).
   if (ehContaMaquina(user)) {
     window.MODO_MAQUINA = true;
+    window.PAINEL_RESTRITO = true;
     elPainel.classList.remove("oculto");
     if (!painelIniciado) {
       painelIniciado = true;
@@ -143,6 +168,15 @@ auth.onAuthStateChanged((user) => {
     window.location.replace(PAGINA_LOGIN);
   }
 });
+
+// Mostra só as abas permitidas ao papel e abre a primeira delas.
+function restringirAbasDoPainel(permitidas) {
+  document.querySelectorAll(".aba").forEach((b) => {
+    b.classList.toggle("oculto", !permitidas.includes(b.dataset.aba));
+  });
+  const primeira = document.querySelector(`.aba[data-aba="${permitidas[0]}"]`);
+  if (primeira) primeira.click();
+}
 
 if (elBtnSairAdmin) {
   elBtnSairAdmin.addEventListener("click", async () => {
@@ -748,7 +782,7 @@ async function gravarAcessoDoTime(timeId, acesso) {
 // só então apaga do público.
 async function migrarAcessoDoTime(timeId, dados) {
   const tem = CAMPOS_ACESSO_TIME.filter((c) => dados[c] !== undefined);
-  if (window.MODO_MAQUINA || !tem.length || migracaoAcessoTentada[timeId]) return;
+  if (window.PAINEL_RESTRITO || !tem.length || migracaoAcessoTentada[timeId]) return;
   migracaoAcessoTentada[timeId] = true;
   const acesso = {};
   tem.forEach((c) => (acesso[c] = dados[c]));
@@ -786,7 +820,7 @@ function escutarAcessoDosTimes() {
 
 function escutarTimes() {
   // A máquina da nuvem não lê o privado (nem precisa da senha).
-  if (!window.MODO_MAQUINA) escutarAcessoDosTimes();
+  if (!window.PAINEL_RESTRITO) escutarAcessoDosTimes();
   db.collection(COL_TIMES)
     .orderBy("nome")
     .onSnapshot(

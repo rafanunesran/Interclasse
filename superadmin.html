@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-title" content="Interclasse" />
-<link rel="stylesheet" href="css/style.css?v=20261130b" />
+<link rel="stylesheet" href="css/style.css?v=20261130c" />
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"}}</script>
 </head>
 <body>
@@ -262,6 +262,25 @@
 
     <!-- ABA: CONFIGURAÇÕES (gerais + exportar) -->
     <section id="aba-config" class="secao-aba oculto">
+      <!-- Equipe: quem entra no painel e com qual papel (js/equipe.js). Só o dono vê. -->
+      <div class="card oculto" id="cardEquipe">
+        <h2>Equipe</h2>
+        <p>Convide pessoas para o painel. <strong>Administrador</strong> faz tudo, menos mexer na equipe. <strong>Produção</strong> vê só as abas Produção e Kanban. <strong>Dono</strong> também gerencia a equipe.</p>
+        <div id="listaEquipe"></div>
+        <form id="formConviteEquipe">
+          <label for="emailConvite">E-mail da pessoa</label>
+          <input type="email" id="emailConvite" required placeholder="nome@empresa.com.br" />
+          <label for="papelConvite">Papel</label>
+          <select id="papelConvite">
+            <option value="admin">Administrador</option>
+            <option value="producao">Produção</option>
+            <option value="dono">Dono</option>
+          </select>
+          <button type="submit" class="primario">Convidar</button>
+        </form>
+        <p id="msgEquipe" class="oculto"></p>
+      </div>
+
       <div class="card">
         <h2>Configurações gerais</h2>
         <p>Opções que valem para o site inteiro.</p>
@@ -419,26 +438,27 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics-compat.js"></script>
 <script src="js/firebase-config.js"></script>
-<script src="js/firebase-init.js?v=20261130b"></script>
-<script src="js/icones.js?v=20261130b"></script>
-<script src="js/utils.js?v=20261130b"></script>
-<script src="js/auth-admin.js?v=20261130b"></script>
-<script src="js/admin.js?v=20261130b"></script>
-<script src="js/movimentacoes.js?v=20261130b"></script>
-<script src="js/producao.js?v=20261130b"></script>
-<script src="js/eps.js?v=20261130b"></script>
-<script src="js/png-stream.js?v=20261130b"></script>
-<script src="js/tiff-stream.js?v=20261130b"></script>
-<script src="js/cor-icc.js?v=20261130b"></script>
-<script src="js/previa-eps.js?v=20261130b"></script>
-<script src="js/moldes.js?v=20261130b"></script>
-<script src="js/pasta-saida.js?v=20261130b"></script>
-<script src="js/imagem-ferramentas.js?v=20261130b"></script>
-<script src="js/artes.js?v=20261130b"></script>
-<script src="js/nuvem.js?v=20261130b"></script>
-<script src="js/custo-impressao.js?v=20261130b"></script>
-<script src="js/mockup.js?v=20261130b"></script>
-<script src="js/backup.js?v=20261130b"></script>
-<script src="js/pwa.js?v=20261130b"></script>
+<script src="js/firebase-init.js?v=20261130c"></script>
+<script src="js/icones.js?v=20261130c"></script>
+<script src="js/utils.js?v=20261130c"></script>
+<script src="js/auth-admin.js?v=20261130c"></script>
+<script src="js/admin.js?v=20261130c"></script>
+<script src="js/movimentacoes.js?v=20261130c"></script>
+<script src="js/producao.js?v=20261130c"></script>
+<script src="js/eps.js?v=20261130c"></script>
+<script src="js/png-stream.js?v=20261130c"></script>
+<script src="js/tiff-stream.js?v=20261130c"></script>
+<script src="js/cor-icc.js?v=20261130c"></script>
+<script src="js/previa-eps.js?v=20261130c"></script>
+<script src="js/moldes.js?v=20261130c"></script>
+<script src="js/pasta-saida.js?v=20261130c"></script>
+<script src="js/imagem-ferramentas.js?v=20261130c"></script>
+<script src="js/artes.js?v=20261130c"></script>
+<script src="js/nuvem.js?v=20261130c"></script>
+<script src="js/custo-impressao.js?v=20261130c"></script>
+<script src="js/mockup.js?v=20261130c"></script>
+<script src="js/backup.js?v=20261130c"></script>
+<script src="js/equipe.js?v=20261130c"></script>
+<script src="js/pwa.js?v=20261130c"></script>
 </body>
 </html>

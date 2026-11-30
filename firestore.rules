@@ -21,12 +21,39 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Verdadeiro apenas para a conta administradora (master), logada por
-    // e-mail/senha no Firebase Authentication. Mantenha este e-mail igual
-    // ao MASTER_EMAIL definido em js/admin.js.
-    function ehAdmin() {
+    // Conta dona da plataforma (master), logada por e-mail/senha no Firebase
+    // Authentication. Mantenha este e-mail igual ao MASTER_EMAIL de
+    // js/auth-admin.js. É a conta que convida a equipe (membros, abaixo).
+    function ehMaster() {
       return request.auth != null
         && request.auth.token.email == "rafaelnf93@gmail.com";
+    }
+
+    // Papel do usuário logado na equipe (membros/{uid}): "dono", "admin",
+    // "producao" ou "" quando não é da equipe.
+    function papel() {
+      return request.auth != null
+          && exists(/databases/$(database)/documents/membros/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/membros/$(request.auth.uid)).data.papel
+        : "";
+    }
+
+    // Administração completa: a conta master ou um membro dono/admin.
+    function ehAdmin() {
+      return ehMaster() || papel() in ["dono", "admin"];
+    }
+
+    // Quem cuida da produção (levas e gerações na nuvem): admin ou "producao".
+    function ehProducao() {
+      return ehAdmin() || papel() == "producao";
+    }
+
+    // E-mail confirmado do usuário logado (convites só valem com e-mail
+    // confirmado, para ninguém se cadastrar com o e-mail de outra pessoa).
+    function emailConfirmado() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
     }
 
     // Conta da máquina da geração na nuvem (GitHub Actions). Mantenha igual
@@ -34,6 +61,29 @@ service cloud.firestore {
     function ehMaquina() {
       return request.auth != null
         && request.auth.token.email == "maquina.interclasse@gmail.com";
+    }
+
+    // Equipe do painel: membros/{uid} = { email, papel, nome?, criadoEm }.
+    // Cada um lê o próprio; só dono (ou master) gerencia. Quem tem convite
+    // (convites/{email}) cria o próprio membro com o papel do convite.
+    match /membros/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || ehAdmin());
+      allow create: if request.auth != null && request.auth.uid == uid
+          && emailConfirmado()
+          && exists(/databases/$(database)/documents/convites/$(request.auth.token.email))
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.papel ==
+             get(/databases/$(database)/documents/convites/$(request.auth.token.email)).data.papel;
+      allow create, update, delete: if ehMaster() || papel() == "dono";
+    }
+
+    // Convites da equipe, pelo e-mail (em minúsculas): { papel, convidadoPor, criadoEm }.
+    match /convites/{email} {
+      allow read: if ehAdmin() || (emailConfirmado() && request.auth.token.email == email);
+      allow delete: if ehMaster() || papel() == "dono"
+          || (emailConfirmado() && request.auth.token.email == email);
+      allow create, update: if (ehMaster() || papel() == "dono")
+          && request.resource.data.papel in ["dono", "admin", "producao"];
     }
 
     // Documentos de configuração do site (config/...).
@@ -88,13 +138,13 @@ service cloud.firestore {
     // leitura é pública: só a conta administradora entra aqui.
     // A máquina da nuvem lê o lote e grava só a metragem.
     match /producao/{levaId} {
-      allow read, write: if ehAdmin();
+      allow read, write: if ehProducao();
       allow read: if ehMaquina();
       allow update: if ehMaquina() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["metragem"]);
 
       match /itens/{itemId} {
-        allow read, write: if ehAdmin();
+        allow read, write: if ehProducao();
         allow read: if ehMaquina();
       }
     }
@@ -102,7 +152,7 @@ service cloud.firestore {
     // Gerações na nuvem (js/nuvem.js): o site (admin) cria o pedido; a
     // máquina lê e atualiza o andamento e o resultado.
     match /trabalhos/{trabalhoId} {
-      allow read, write: if ehAdmin();
+      allow read, write: if ehProducao();
       allow read, update: if ehMaquina();
     }
 

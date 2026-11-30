@@ -70,6 +70,26 @@ O painel administrativo usa o **login do Firebase Authentication** (e-mail/senha
 5. Cada representante cadastra os alunos e confere a lista (o site avisa se houver números de camiseta duplicados). O representante pode definir uma **data limite para pagamento**: ao passar dessa data, o pedido **fecha automaticamente**. Se não definir data, o time fica **Aberto** até o Super Admin fechar/avançar o status.
 6. No painel admin, acompanhe o status de todos os times (use o seletor **Cliente** no topo para ver um cliente por vez e a caixa **🔎 Buscar** para achar um pedido pelo time, pelo nome do estudante ou pelo apelido da camiseta). Faltou alguém na lista? O botão **+ Adicionar camiseta** (time aberto → aba Lista) resolve na hora, mesmo com o pedido fechado. Ao encerrar o **pagamento do 1º lote**, a lista se separa entre o que foi pago (vai para a produção) e o que não foi (fica em aberto). Clique em **Exportar CSV de produção** para baixar, num arquivo só, as camisetas pagas de todos os times no padrão do programa de impressão.
 
+## Equipe (quem entra no painel)
+
+Além da conta principal (`MASTER_EMAIL`), outras pessoas podem entrar no Super Admin com
+a própria conta e um **papel**:
+
+- **Dono** — tudo, inclusive convidar e remover pessoas;
+- **Administrador** — tudo, menos mexer na equipe;
+- **Produção** — só as abas **Produção** e **Kanban** (as regras negam financeiro, preços e configurações).
+
+Como convidar: **Super Admin → Configurações → Equipe**, digite o e-mail e o papel e clique em
+**Convidar**. Mande à pessoa o link do login (`admin.html`); lá ela preenche o e-mail do
+convite, escolhe uma senha e clica em **Criar conta (convite)**. Chega um e-mail de
+confirmação; depois de confirmar, ela entra normalmente. O convite só vale com o e-mail
+confirmado, para ninguém se cadastrar com o e-mail de outra pessoa.
+
+Os papéis ficam em `membros/{uid}` e os convites em `convites/{email}` no Firestore; as
+regras (`papel()`, `ehAdmin()`, `ehProducao()` em `firestore.rules`) conferem o papel em cada
+gravação. Os testes das regras ficam em `tools/testes-regras` (`npm install && npm test`,
+precisa de Java).
+
 ## Aba Inicial do Super Admin (times)
 
 A aba **Inicial** mostra só o essencial de cada pedido: o **nome do time** e o **representante**
