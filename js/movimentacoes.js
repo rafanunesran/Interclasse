@@ -319,11 +319,19 @@ function finViewMovimentacoes(alvo, f) {
   const totAtivas = movSomar(movAtivas(movDoCliente()));
   const recebidoLiq = movRecebidoLiquido(lancTodos);
   const saldo = recebidoLiq + totAtivas.entrada - totAtivas.saque - totAtivas.pagamento;
-  // Disponível para saque = lucro realizado (recebido − custos das camisetas
-  // pagas − taxas − internas − avulsas dos lotes) − tudo o que já foi sacado.
-  const lucroRealizado = (f || finUltimo || calcularFinanceiro()).lucroRealizado || 0;
-  const disponivelSaque = lucroRealizado - totAtivas.saque;
+  // Disponível para saque: parte do dinheiro que está de fato no caixa (o
+  // saldo acima) e separa o que ainda vai sair para pagar a produção — o custo
+  // das camisetas já pagas, das internas e das avulsas dos lotes que ainda não
+  // foi lançado como pagamento pago — e as contas "A pagar". Antes era o lucro
+  // realizado − saques, que usa custos estimados e ignora entradas e despesas
+  // gerais: por isso não batia com a conta.
+  const finAtual = f || finUltimo || calcularFinanceiro();
+  const lucroRealizado = finAtual.lucroRealizado || 0;
   const contasAPagar = movAtivas(movDoCliente()).filter((m) => m.tipo === "pagamento" && m.aPagar === true);
+  const totalAPagar = contasAPagar.reduce((s, m) => s + (Number(m.valor) || 0), 0);
+  const custosComprometidos = (finAtual.custosRecebido || 0) + (finAtual.custoInterno || 0) + (finAtual.custoAvulsas || 0);
+  const reservaCustos = Math.max(custosComprometidos - totAtivas.pagamento, totalAPagar, 0);
+  const disponivelSaque = Math.max(0, saldo - reservaCustos);
 
   // Recorte do período (o que aparece na lista e nos totais do período).
   const lista = movFiltrar();
@@ -410,7 +418,8 @@ function finViewMovimentacoes(alvo, f) {
       <div class="fin-card fin-card-vermelho">
         <span class="fin-rotulo">Disponível para saque</span>
         <span class="fin-valor fin-valor-md">${formatarReais(disponivelSaque)}</span>
-        <span class="fin-sub">lucro realizado ${formatarReais(lucroRealizado)} − sacado ${formatarReais(totAtivas.saque)}</span>
+        <span class="fin-sub">saldo ${formatarReais(saldo)} − reservado p/ custos ${formatarReais(reservaCustos)}</span>
+        <span class="fin-sub">lucro realizado ${formatarReais(lucroRealizado)} · já sacado ${formatarReais(totAtivas.saque)}</span>
         <span class="fin-sub">saques ${escapeHtmlAdmin(label)}: ${formatarReais(noPeriodo.saque)}</span>
       </div>
       <div class="fin-card fin-card-amarelo">
@@ -419,8 +428,8 @@ function finViewMovimentacoes(alvo, f) {
         <span class="fin-sub">${escapeHtmlAdmin(label)}</span>
       </div>
     </div>
-    ${contasAPagar.length ? `<p class="aviso">Contas a pagar: <strong>${formatarReais(contasAPagar.reduce((s, m) => s + (Number(m.valor) || 0), 0))}</strong> em ${contasAPagar.length} lançamento(s) — ainda fora do saldo. Use <em>Marcar como pago</em> quando quitar.</p>` : ""}
-    <p class="pix-ajuda">Saldo = recebido dos pedidos (já sem a taxa do Mercado Pago) + entradas − saques − pagamentos já pagos. <strong>Disponível para saque</strong> = lucro realizado (Visão geral) − tudo o que já foi sacado. Pagamentos ligados a um <strong>lote</strong> viram o custo real por unidade daquele lote no Financeiro (veja <em>Custos por lote</em>); os demais não mudam o DRE, que usa os custos por tamanho.</p>
+    ${contasAPagar.length ? `<p class="aviso">Contas a pagar: <strong>${formatarReais(totalAPagar)}</strong> em ${contasAPagar.length} lançamento(s) — ainda fora do saldo. Use <em>Marcar como pago</em> quando quitar.</p>` : ""}
+    <p class="pix-ajuda">Saldo = recebido dos pedidos (já sem a taxa do Mercado Pago) + entradas − saques − pagamentos já pagos. <strong>Disponível para saque</strong> = saldo em caixa − o que ainda está reservado para custos: o custo das camisetas já pagas (e das internas e avulsas) que ainda não foi lançado como pagamento pago, ou as contas a pagar, o que for maior. Pagamentos ligados a um <strong>lote</strong> viram o custo real por unidade daquele lote no Financeiro (veja <em>Custos por lote</em>); os demais não mudam o DRE, que usa os custos por tamanho.</p>
 
     ${movFormAberto ? form : `<button type="button" class="primario" data-mov-acao="abrir-form">${icone("plus")} Nova movimentação</button>`}
 
