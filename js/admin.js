@@ -1545,7 +1545,7 @@ function criarLinhaAlunoAdmin(timeId, time, aluno, idsAchados) {
   const semJeito = typeof caracteresSemJeito === "function" ? caracteresSemJeito(time, aluno) : [];
   if (semJeito.length) tr.classList.add("linha-fonte-falta");
   const avisoFonte = semJeito.length
-    ? ` <span class="badge fonte-falta" title="A fonte do time não tem ${escAttr(semJeito.join(" "))} e não dá para montar: fica um espaço em branco na folha. Troque a fonte ou o texto.">! ${escapeHtmlAdmin(semJeito.join(" "))}</span>`
+    ? `<span class="badge fonte-falta" title="A fonte do time não tem ${escAttr(semJeito.join(" "))} e não dá para montar: fica um espaço em branco na folha. Troque a fonte ou o texto.">! ${escapeHtmlAdmin(semJeito.join(" "))}</span>`
     : "";
   tr.innerHTML = `
     <td data-label="Nome">${marca}${escapeHtmlAdmin(aluno.nome)}${typeof temArteIndividual === "function" && temArteIndividual(time, aluno.id)
