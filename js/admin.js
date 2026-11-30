@@ -1496,10 +1496,9 @@ function renderizarListaDoTime(timeId) {
     const av = document.createElement("p");
     av.className = "aviso-fonte-lista";
     const chars = [...new Set(semJeito.flatMap((x) => x.ch))];
-    av.innerHTML = `⚠️ A fonte do time não tem ${chars.map((c) => `“${escapeHtmlAdmin(c)}”`).join(", ")}: ` +
-      `${semJeito.length === 1 ? "1 camiseta sairia" : `${semJeito.length} camisetas sairiam`} com espaço em branco no lugar ` +
-      `(${semJeito.slice(0, 8).map((x) => escapeHtmlAdmin(x.a.nomeCamiseta || x.a.nome || String(x.a.numero))).join(", ")}${semJeito.length > 8 ? "…" : ""}). ` +
-      "Troque a fonte ou o texto antes de gerar.";
+    av.title = `A fonte do time não tem ${chars.join(" ")} e não dá para montar: ficaria um espaço em branco em ` +
+      `${semJeito.map((x) => x.a.nomeCamiseta || x.a.nome || String(x.a.numero)).join(", ")}. Troque a fonte ou o texto antes de gerar.`;
+    av.textContent = "! " + chars.join(" ");
     card.appendChild(av);
   }
 
@@ -1546,7 +1545,7 @@ function criarLinhaAlunoAdmin(timeId, time, aluno, idsAchados) {
   const semJeito = typeof caracteresSemJeito === "function" ? caracteresSemJeito(time, aluno) : [];
   if (semJeito.length) tr.classList.add("linha-fonte-falta");
   const avisoFonte = semJeito.length
-    ? ` <span class="badge fonte-falta" title="A fonte do time não tem ${escAttr(semJeito.join(" "))} e não dá para montar: fica um espaço em branco na folha. Troque a fonte ou o texto.">⚠️ fonte sem ${escapeHtmlAdmin(semJeito.join(" "))}</span>`
+    ? ` <span class="badge fonte-falta" title="A fonte do time não tem ${escAttr(semJeito.join(" "))} e não dá para montar: fica um espaço em branco na folha. Troque a fonte ou o texto.">! ${escapeHtmlAdmin(semJeito.join(" "))}</span>`
     : "";
   tr.innerHTML = `
     <td data-label="Nome">${marca}${escapeHtmlAdmin(aluno.nome)}${typeof temArteIndividual === "function" && temArteIndividual(time, aluno.id)

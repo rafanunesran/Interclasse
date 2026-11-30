@@ -1216,7 +1216,6 @@ function avisoGlifosHtml(time, timeId) {
   const textosDe = (a) => [a.nomeCamiseta || a.nome || "", a.numero == null ? "" : String(a.numero)];
   const d = EPS.diagnosticoTexto(fonte, [...alunos.flatMap(textosDe), "ÁÂÃÉÊÍÓÔÕÚÇ 0123456789"]);
   if (!d) return "";
-  const curto = { composto: "montado com o acento da fonte", semAcento: "sai sem acento", outraCaixa: "usa a letra da outra caixa", falta: "fica em branco, troque a fonte" };
   const frases = EPS.resumoDiagnostico(d);
   return ["composto", "semAcento", "outraCaixa", "falta"].filter((m) => d[m].length).map((m, i) => {
     const atingidos = alunos.filter((a) => textosDe(a).some((t) => {
@@ -1224,7 +1223,7 @@ function avisoGlifosHtml(time, timeId) {
       return d[m].some((c) => T.includes(c));
     })).map((a) => a.nomeCamiseta || a.nome || String(a.numero));
     const titulo = frases[i] + (atingidos.length ? ` No time: ${atingidos.join(", ")}.` : "");
-    return `<span class="producao-slot-ppi ${m === "falta" ? "ruim" : "baixo"}" title="${escAttr(titulo)}">⚠️ Sem ${escapeHtmlAdmin(d[m].join(" "))}: ${curto[m]}${atingidos.length ? ` (${atingidos.length} no time)` : ""}</span>`;
+    return `<span class="producao-slot-ppi ${m === "falta" ? "ruim" : "baixo"}" title="${escAttr(titulo)}">! ${escapeHtmlAdmin(d[m].join(" "))}</span>`;
   }).join("");
 }
 
@@ -2148,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261130f";
+const VERSAO_MOCKUP3D = "20261130g";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
