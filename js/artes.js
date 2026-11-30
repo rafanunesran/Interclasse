@@ -771,6 +771,18 @@ function limparIndividuaisVazios(prod) {
   if (!Object.keys(ind).length) delete prod.individuais;
 }
 
+// Caracteres do nome/número de uma camiseta que a fonte do time não tem e
+// que não dá para montar nem tirar o acento (ficariam em branco na folha).
+// [] quando está tudo certo ou a fonte ainda não carregou.
+function caracteresSemJeito(time, aluno) {
+  if (!time || !aluno || typeof EPS === "undefined") return [];
+  const t = timeDaCamiseta(time, aluno.id, versaoDoAluno(aluno));
+  const fonte = fonteProntaDoTime(t);
+  if (!fonte) return [];
+  const d = EPS.diagnosticoTexto(fonte, [aluno.nomeCamiseta || aluno.nome || "", aluno.numero == null ? "" : String(aluno.numero)]);
+  return d ? d.falta : [];
+}
+
 // Nome curto de uma camiseta (apelido ou nome, e o número).
 function rotuloCamiseta(aluno) {
   if (!aluno) return "";
@@ -2136,7 +2148,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261130e";
+const VERSAO_MOCKUP3D = "20261130f";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);

@@ -1488,6 +1488,21 @@ function renderizarListaDoTime(timeId) {
     card.appendChild(nota);
   }
 
+  // Nomes/números com caracteres que a fonte do time não tem e que não dá
+  // para contornar (ficariam em branco na folha): avisa antes de gerar.
+  const semJeito = typeof caracteresSemJeito === "function"
+    ? alunos.map((a) => ({ a, ch: caracteresSemJeito(time, a) })).filter((x) => x.ch.length) : [];
+  if (semJeito.length) {
+    const av = document.createElement("p");
+    av.className = "aviso-fonte-lista";
+    const chars = [...new Set(semJeito.flatMap((x) => x.ch))];
+    av.innerHTML = `⚠️ A fonte do time não tem ${chars.map((c) => `“${escapeHtmlAdmin(c)}”`).join(", ")}: ` +
+      `${semJeito.length === 1 ? "1 camiseta sairia" : `${semJeito.length} camisetas sairiam`} com espaço em branco no lugar ` +
+      `(${semJeito.slice(0, 8).map((x) => escapeHtmlAdmin(x.a.nomeCamiseta || x.a.nome || String(x.a.numero))).join(", ")}${semJeito.length > 8 ? "…" : ""}). ` +
+      "Troque a fonte ou o texto antes de gerar.";
+    card.appendChild(av);
+  }
+
   const tabela = document.createElement("table");
   tabela.className = "tabela-responsiva";
   tabela.innerHTML = `
@@ -1528,12 +1543,17 @@ function criarLinhaAlunoAdmin(timeId, time, aluno, idsAchados) {
     ? `<br><small class="motivo-ajuste">Ajuste pedido: ${escapeHtmlAdmin(aluno.ajusteMotivo)}</small>`
     : "";
 
+  const semJeito = typeof caracteresSemJeito === "function" ? caracteresSemJeito(time, aluno) : [];
+  if (semJeito.length) tr.classList.add("linha-fonte-falta");
+  const avisoFonte = semJeito.length
+    ? ` <span class="badge fonte-falta" title="A fonte do time não tem ${escAttr(semJeito.join(" "))} e não dá para montar: fica um espaço em branco na folha. Troque a fonte ou o texto.">⚠️ fonte sem ${escapeHtmlAdmin(semJeito.join(" "))}</span>`
+    : "";
   tr.innerHTML = `
     <td data-label="Nome">${marca}${escapeHtmlAdmin(aluno.nome)}${typeof temArteIndividual === "function" && temArteIndividual(time, aluno.id)
       ? ' <span class="badge selo-do-time" title="Esta camiseta tem arte própria (aba Editar arte → Uma camiseta)">arte própria</span>' : ""}${proposta}${motivo}${historicoAjusteHtml(aluno)}</td>
     <td data-label="Tamanho">${escapeHtmlAdmin(aluno.tamanho)}</td>
     <td data-label="Número">${numeroDaListaHtml(aluno)}</td>
-    <td data-label="Nome na camiseta">${nomeCamisetaDaListaHtml(aluno)}</td>
+    <td data-label="Nome na camiseta">${nomeCamisetaDaListaHtml(aluno)}${avisoFonte}</td>
     <td data-label="Versão" class="cel-goleiro"></td>
     <td data-label="Prof" class="cel-prof"></td>
     <td data-label="Sem" class="cel-sem"></td>
