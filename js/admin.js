@@ -663,14 +663,20 @@ elFormCriarTime.addEventListener("submit", async (ev) => {
       sufixo++;
     }
 
-    await db.collection(COL_TIMES).doc(idFinal).set({
-      nome,
+    // Senha e contato do representante ficam no documento privado do time
+    // (ver gravarAcessoDoTime); o documento do time é de leitura pública.
+    const acesso = {
       senha,
-      // Cliente dono do pedido ("" = ainda sem cliente).
-      clienteId: elClienteNovoTime ? elClienteNovoTime.value : "",
       // Contato do representante (opcional): vira o link de WhatsApp no card.
       representanteNome: elRepNomeNovoTime ? elRepNomeNovoTime.value.trim() : "",
-      representanteTelefone: elRepFoneNovoTime ? elRepFoneNovoTime.value.trim() : "",
+      representanteTelefone: elRepFoneNovoTime ? elRepFoneNovoTime.value.trim() : ""
+    };
+    const foraDoPrivado = await gravarAcessoDoTime(idFinal, acesso);
+    await db.collection(COL_TIMES).doc(idFinal).set({
+      nome,
+      ...(foraDoPrivado ? acesso : {}),
+      // Cliente dono do pedido ("" = ainda sem cliente).
+      clienteId: elClienteNovoTime ? elClienteNovoTime.value : "",
       fechado: false,
       criadoEm: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -689,7 +695,98 @@ elFormCriarTime.addEventListener("submit", async (ev) => {
 
 // ---------------- Listagem de times ----------------
 
+// ---------------- Dados privados do time ----------------
+// A senha do time e o contato do representante (nome e WhatsApp) ficavam no
+// documento do time, que tem leitura pública — qualquer pessoa conseguia ler.
+// Agora moram em turmas/ID/privado/acesso, que só a conta administradora lê
+// (firestore.rules). Aqui eles são juntados de volta ao time em memória, então
+// o resto do painel continua lendo time.senha, time.representanteNome etc.
+
+const CAMPOS_ACESSO_TIME = ["senha", "representanteNome", "representanteTelefone"];
+const acessoDosTimes = {};          // timeId -> { senha, representanteNome, representanteTelefone }
+const migracaoAcessoTentada = {};   // timeId -> true (uma tentativa por sessão)
+let avisoRegrasAcessoMostrado = false;
+
+function refAcessoDoTime(timeId) {
+  return db.collection(COL_TIMES).doc(timeId).collection("privado").doc("acesso");
+}
+
+function mesclarAcessoDoTime(timeId) {
+  const est = estadoTimes[timeId];
+  const acesso = acessoDosTimes[timeId];
+  if (est && acesso) CAMPOS_ACESSO_TIME.forEach((c) => { if (acesso[c] !== undefined) est.time[c] = acesso[c]; });
+}
+
+// Avisa (uma vez) que as regras novas do Firestore ainda não foram publicadas.
+function avisarRegrasAcesso() {
+  if (avisoRegrasAcessoMostrado) return;
+  avisoRegrasAcessoMostrado = true;
+  const aviso = document.createElement("p");
+  aviso.className = "erro";
+  aviso.style.margin = "12px";
+  aviso.textContent = "Atenção: publique o firestore.rules novo (Firebase → Firestore → Regras). " +
+    "Sem ele, a senha e o WhatsApp dos representantes continuam no documento público dos times.";
+  document.body.prepend(aviso);
+}
+
+// Grava senha/contato no documento privado. Devolve false quando deu certo;
+// true quando não deu (regras antigas) — aí quem chamou grava no documento
+// público, como antes, para nada parar de funcionar.
+async function gravarAcessoDoTime(timeId, acesso) {
+  try {
+    await refAcessoDoTime(timeId).set(acesso, { merge: true });
+    acessoDosTimes[timeId] = { ...(acessoDosTimes[timeId] || {}), ...acesso };
+    return false;
+  } catch (erro) {
+    console.warn("Não foi possível gravar o acesso privado do time:", erro);
+    avisarRegrasAcesso();
+    return true;
+  }
+}
+
+// Time antigo com senha/contato no documento público: copia para o privado e
+// só então apaga do público.
+async function migrarAcessoDoTime(timeId, dados) {
+  const tem = CAMPOS_ACESSO_TIME.filter((c) => dados[c] !== undefined);
+  if (window.MODO_MAQUINA || !tem.length || migracaoAcessoTentada[timeId]) return;
+  migracaoAcessoTentada[timeId] = true;
+  const acesso = {};
+  tem.forEach((c) => (acesso[c] = dados[c]));
+  // Valor já salvo no privado vence o antigo do público.
+  const atual = acessoDosTimes[timeId] || {};
+  Object.keys(atual).forEach((c) => { if (atual[c]) acesso[c] = atual[c]; });
+  if (await gravarAcessoDoTime(timeId, acesso)) return;
+  const apagar = {};
+  tem.forEach((c) => (apagar[c] = firebase.firestore.FieldValue.delete()));
+  try {
+    await db.collection(COL_TIMES).doc(timeId).update(apagar);
+  } catch (erro) {
+    console.warn("Falha ao limpar o acesso público do time:", erro);
+  }
+}
+
+function escutarAcessoDosTimes() {
+  db.collectionGroup("privado").onSnapshot(
+    (snap) => {
+      snap.forEach((doc) => {
+        if (doc.id !== "acesso") return;
+        const timeRef = doc.ref.parent.parent;
+        if (!timeRef || timeRef.parent.id !== COL_TIMES) return;
+        acessoDosTimes[timeRef.id] = doc.data();
+        mesclarAcessoDoTime(timeRef.id);
+      });
+      if (timesCarregados) renderizarTimesAdmin();
+    },
+    (erro) => {
+      console.warn("Erro ao ler o acesso privado dos times:", erro);
+      avisarRegrasAcesso();
+    }
+  );
+}
+
 function escutarTimes() {
+  // A máquina da nuvem não lê o privado (nem precisa da senha).
+  if (!window.MODO_MAQUINA) escutarAcessoDosTimes();
   db.collection(COL_TIMES)
     .orderBy("nome")
     .onSnapshot(
@@ -703,6 +800,8 @@ function escutarTimes() {
           } else {
             estadoTimes[doc.id].time = doc.data();
           }
+          migrarAcessoDoTime(doc.id, doc.data());
+          mesclarAcessoDoTime(doc.id);
         });
         Object.keys(estadoTimes).forEach((id) => {
           if (!idsAtuais.has(id)) delete estadoTimes[id];
@@ -1781,12 +1880,17 @@ function renderizarConfigTime(timeId) {
     const botao = form.querySelector('button[type="submit"]');
     botao.disabled = true;
     try {
+      const acesso = {
+        senha: dados.senha,
+        representanteNome: dados.representanteNome,
+        representanteTelefone: dados.representanteTelefone
+      };
+      const foraDoPrivado = await gravarAcessoDoTime(timeId, acesso);
+      const apagar = firebase.firestore.FieldValue.delete();
       await db.collection(COL_TIMES).doc(timeId).update({
         nome: dados.nome,
-        senha: dados.senha,
+        ...(foraDoPrivado ? acesso : { senha: apagar, representanteNome: apagar, representanteTelefone: apagar }),
         clienteId: dados.clienteId,
-        representanteNome: dados.representanteNome,
-        representanteTelefone: dados.representanteTelefone,
         modeloCamiseta: dados.modeloCamiseta || firebase.firestore.FieldValue.delete(),
         dataLimite: dados.dataLimite || firebase.firestore.FieldValue.delete()
       });

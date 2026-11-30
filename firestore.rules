@@ -106,6 +106,11 @@ service cloud.firestore {
       allow read, update: if ehMaquina();
     }
 
+    // Leitura de todos os "privado" de uma vez (collectionGroup) no Super Admin.
+    match /{caminho=**}/privado/{docId} {
+      allow read: if ehAdmin();
+    }
+
     // Times (a coleção continua com o nome antigo, "turmas", para não
     // quebrar os dados já cadastrados — ver COL_TIMES em js/utils.js).
     match /turmas/{timeId} {
@@ -115,6 +120,26 @@ service cloud.firestore {
       allow create: if ehAdmin();
       allow update: if request.auth != null;
       allow delete: if ehAdmin();
+
+      // Dados privados do time: senha do time e contato do representante
+      // (nome e WhatsApp). Ficavam no documento do time, que é público; agora
+      // só a conta administradora lê e grava (doc "acesso").
+      match /privado/{docId} {
+        allow read, write: if ehAdmin();
+      }
+
+      // Conferência da senha do time sem expô-la: o site grava a senha
+      // digitada em sessoes/{uid} e a gravação só passa se ela for igual à
+      // guardada em privado/acesso (as regras leem o privado; o site não).
+      match /sessoes/{uid} {
+        allow create, update: if request.auth != null
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(["senha", "em"])
+          && exists(/databases/$(database)/documents/turmas/$(timeId)/privado/acesso)
+          && request.resource.data.senha ==
+             get(/databases/$(database)/documents/turmas/$(timeId)/privado/acesso).data.senha;
+        allow read, delete: if ehAdmin();
+      }
 
       match /alunos/{alunoId} {
         allow read: if true;

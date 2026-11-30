@@ -272,7 +272,7 @@ function renderizarGaleria() {
 // girar a camiseta em 3D. O three.js, os modelos e as texturas só são
 // baixados ao tocar no botão (js/mockup3d.js).
 
-const VERSAO_MOCKUP3D = "20261130a";
+const VERSAO_MOCKUP3D = "20261130b";
 let botao3d = null;
 
 // Texturas do 3D da oficial (versao "") ou de outra versão do time.
@@ -707,12 +707,38 @@ if (elBtnSairRep) {
   });
 }
 
-elFormSenha.addEventListener("submit", (ev) => {
+// Confere a senha do time. A senha não fica mais no documento público do
+// time (qualquer um conseguia lê-la): ela mora em turmas/ID/privado/acesso,
+// que só o admin lê. Para conferir, o site grava a senha digitada em
+// turmas/ID/sessoes/UID e as regras do Firestore só aceitam a gravação se ela
+// for igual à guardada — gravou, a senha está certa. Time ainda não migrado
+// (senha no documento público) continua conferido aqui mesmo.
+async function conferirSenhaTime(valor) {
+  if (!valor) return false;
+  if (timeAtual && timeAtual.senha) return valor === timeAtual.senha;
+  try {
+    const user = auth.currentUser || (await entrarAnonimo());
+    await db.collection(COL_TIMES).doc(timeId).collection("sessoes").doc(user.uid).set({
+      senha: valor,
+      em: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    return true;
+  } catch (erro) {
+    if (erro && erro.code !== "permission-denied") console.error(erro);
+    return false;
+  }
+}
+
+elFormSenha.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const valor = document.getElementById("senhaTime").value.trim();
   esconderMensagem(elMsgSenha);
+  const botao = elFormSenha.querySelector('button[type="submit"]');
+  if (botao) botao.disabled = true;
+  const certa = await conferirSenhaTime(valor);
+  if (botao) botao.disabled = false;
 
-  if (valor === timeAtual.senha) {
+  if (certa) {
     desbloqueado = true;
     sessionStorage.setItem("desbloqueado-" + timeId, "1");
     fecharModalSenha();

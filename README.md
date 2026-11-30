@@ -1198,7 +1198,8 @@ arrasta para o lado no celular, setas no computador.
 
 ## Limitações conhecidas
 
-- A proteção por senha de time/admin é feita no site (não no banco de dados), então é uma barreira de conveniência, não uma segurança forte. Não cadastre informações sensíveis além do necessário para o pedido.
+- A **senha do time** e o **contato do representante** (nome e WhatsApp) ficam em `turmas/ID/privado/acesso`, que só a conta administradora lê. A senha é conferida pelas regras do Firestore (o site grava a senha digitada em `turmas/ID/sessoes/UID` e a gravação só passa se ela estiver certa), então não dá mais para descobri-la lendo o banco. Os times antigos são migrados sozinhos na primeira vez que o Super Admin abre depois de publicar o `firestore.rules` novo.
+- A lista de camisetas (nomes dos estudantes) continua com leitura pública: é ela que permite a conferência e o pagamento pelo link do pedido. Não cadastre informações sensíveis além do necessário para o pedido.
 - A separação por cliente é **organizacional**, não é controle de acesso: a leitura continua pública, então quem tiver o link consegue abrir a lista de clientes e ver os times de qualquer um deles. Ela serve para organizar o trabalho (e os relatórios) de cada cliente, não para esconder um cliente do outro.
 - Exclusão de aluno **pelo representante** (na página do time) é sempre "suave" (o registro fica marcado como removido, mas não desaparece do banco) — isso é proposital, para evitar perda de dados por engano.
 - No Super Admin dá para **editar** (nome e senha) e **excluir** um time. A exclusão do time é definitiva: apaga o time e todas as camisetas cadastradas nele (essa exclusão de verdade só é permitida para a conta administradora).
