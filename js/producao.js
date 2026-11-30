@@ -355,6 +355,139 @@ function renderizarProducao() {
 
 // ---------------- Levas ----------------
 
+// Peças que uma camiseta da leva pode ter na folha (as do time dela, com a
+// versão e a arte própria; sem o time, as peças comuns).
+function pecasDaLinhaLeva(item, atual) {
+  const comuns = PECAS_PRODUCAO.map((p) => p.id);
+  if (typeof timeDaLinha !== "function" || typeof pecasDoTime !== "function") return comuns;
+  try {
+    const timeId = timeDaLinha(item);
+    const e = timeId && estadoTimes[timeId];
+    if (!e) return comuns;
+    const alunoId = item.origem !== "avulso" ? item.alunoId || "" : "";
+    const time = alunoId && typeof temArteIndividual === "function" && temArteIndividual(e.time, alunoId)
+      ? timeDaCamiseta(e.time, alunoId, atual.versao || "")
+      : timeNaVariante(e.time, atual.versao || "");
+    const ids = pecasDoTime(time);
+    return ids.length ? ids : comuns;
+  } catch (err) {
+    console.warn("Peças da camiseta:", err);
+    return comuns;
+  }
+}
+
+// Diálogo "Peças de reposição": cada camiseta da leva com uma caixa por
+// peça; gera as folhas (gerarFolhasEps, js/artes.js) só com as marcadas.
+function abrirPecasReposicao(leva, grupos) {
+  const linhas = grupos.flatMap((g) => g.linhas.map((l) => ({ ...l, modelo: g.modelo })));
+  const marcadas = new Map(); // item.id → Set(pecaId)
+  const fundo = document.createElement("div");
+  fundo.className = "modal-pix modal-reposicao";
+  fundo.innerHTML = `
+    <div class="modal-pix-conteudo modal-form-conteudo">
+      <button type="button" class="modal-pix-fechar" aria-label="Fechar">×</button>
+      <h3>Peças de reposição</h3>
+      <p class="pix-ajuda">Marque só as peças que precisam ser impressas de novo (ex.: a manga esquerda de uma camiseta, a frente de outra). A folha sai com essas peças, já com o nome, o número e o tamanho de cada camiseta.</p>
+      <input type="search" class="reposicao-busca" placeholder="Buscar por nome, número, tamanho ou time" />
+      <div class="reposicao-lista"></div>
+      <div class="reposicao-rodape">
+        <span class="reposicao-total"></span>
+        <button type="button" class="secundario" data-limpar>Limpar</button>
+        <button type="button" class="primario" data-gerar>Gerar folha de reposição</button>
+      </div>
+    </div>`;
+  const lista = fundo.querySelector(".reposicao-lista");
+  const busca = fundo.querySelector(".reposicao-busca");
+  const total = fundo.querySelector(".reposicao-total");
+  const btnGerar = fundo.querySelector("[data-gerar]");
+
+  const atualizarTotal = () => {
+    let nPecas = 0;
+    marcadas.forEach((s) => (nPecas += s.size));
+    const nCam = [...marcadas.values()].filter((s) => s.size).length;
+    total.textContent = nPecas ? `${nPecas} peça(s) de ${nCam} camiseta(s)` : "Nenhuma peça marcada";
+    btnGerar.disabled = !nPecas;
+  };
+
+  const desenhar = () => {
+    const termo = normalizarBuscaReposicao(busca.value);
+    lista.innerHTML = "";
+    let modeloAtual = null;
+    let n = 0;
+    linhas.forEach(({ item, atual, modelo }) => {
+      const texto = [atual.nomeCamiseta, atual.nome, atual.numero, atual.tamanho, atual.timeNome, atual.clienteNome, modelo].join(" ");
+      if (termo && !normalizarBuscaReposicao(texto).includes(termo)) return;
+      n++;
+      if (modelo !== modeloAtual) {
+        modeloAtual = modelo;
+        const h = document.createElement("h4");
+        h.textContent = modelo;
+        lista.appendChild(h);
+      }
+      const linha = document.createElement("div");
+      linha.className = "reposicao-linha";
+      if (marcadas.get(item.id) && marcadas.get(item.id).size) linha.classList.add("marcada");
+      const rot = document.createElement("div");
+      rot.className = "reposicao-camiseta";
+      const nome = atual.nomeCamiseta || atual.nome || "(sem nome)";
+      rot.innerHTML = `<strong>${escapeHtmlAdmin(nome)}</strong>` +
+        `${atual.numero ? ` · ${escapeHtmlAdmin(atual.numero)}` : ""} · ${escapeHtmlAdmin(atual.tamanho || "?")}` +
+        `${atual.versaoNome ? ` · ${escapeHtmlAdmin(atual.versaoNome)}` : ""}` +
+        (atual.avulso ? "" : `<br><small class="pix-ajuda">${escapeHtmlAdmin(atual.timeNome || "")}${atual.clienteNome ? " · " + escapeHtmlAdmin(atual.clienteNome) : ""}</small>`);
+      linha.appendChild(rot);
+      const caixas = document.createElement("div");
+      caixas.className = "reposicao-pecas";
+      pecasDaLinhaLeva(item, atual).forEach((pecaId) => {
+        const lbl = document.createElement("label");
+        lbl.className = "checkbox-inline";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!(marcadas.get(item.id) && marcadas.get(item.id).has(pecaId));
+        cb.onchange = () => {
+          if (!marcadas.has(item.id)) marcadas.set(item.id, new Set());
+          const s = marcadas.get(item.id);
+          if (cb.checked) s.add(pecaId); else s.delete(pecaId);
+          linha.classList.toggle("marcada", s.size > 0);
+          atualizarTotal();
+        };
+        lbl.appendChild(cb);
+        lbl.appendChild(document.createTextNode(" " + nomePecaProducao(pecaId)));
+        caixas.appendChild(lbl);
+      });
+      linha.appendChild(caixas);
+      lista.appendChild(linha);
+    });
+    if (!n) lista.innerHTML = '<p class="pix-ajuda">Nenhuma camiseta encontrada.</p>';
+  };
+
+  const fechar = () => fundo.remove();
+  fundo.querySelector(".modal-pix-fechar").onclick = fechar;
+  fundo.addEventListener("click", (ev) => { if (ev.target === fundo) fechar(); });
+  busca.oninput = desenhar;
+  fundo.querySelector("[data-limpar]").onclick = () => { marcadas.clear(); desenhar(); atualizarTotal(); };
+  btnGerar.onclick = () => {
+    // Na ordem dos tipos de peça (frente, costas, mangas…), não na dos cliques.
+    const escolhidas = linhas
+      .filter(({ item }) => marcadas.get(item.id) && marcadas.get(item.id).size)
+      .map(({ item, atual }) => {
+        const s = marcadas.get(item.id);
+        const ordem = pecasDaLinhaLeva(item, atual);
+        return { item, atual: { ...atual, _pecas: ordem.filter((p) => s.has(p)).concat([...s].filter((p) => !ordem.includes(p))) } };
+      });
+    if (!escolhidas.length) return;
+    fechar();
+    gerarFolhasEps(escolhidas, `${leva.nome || "leva"}-reposicao`, leva.id);
+  };
+  desenhar();
+  atualizarTotal();
+  document.body.appendChild(fundo);
+  busca.focus();
+}
+
+function normalizarBuscaReposicao(t) {
+  return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
 function renderizarListaLevas() {
   elListaLevas.innerHTML = "";
   const levas = levasOrdenadas();
@@ -443,6 +576,16 @@ function renderizarListaLevas() {
       btnEps.disabled = itens.length === 0;
       btnEps.onclick = () => gerarFolhasEps(grupos.flatMap((g) => g.linhas), leva.nome || "leva", leva.id);
       botoes.appendChild(btnEps);
+
+      // Reimpressão: só as peças escolhidas (uma manga de uma camiseta, a
+      // frente de outra…), com a mesma geração das folhas.
+      const btnRep = document.createElement("button");
+      btnRep.className = "secundario";
+      btnRep.textContent = "Peças de reposição";
+      btnRep.title = "Escolha peças avulsas (ex.: só a manga de uma camiseta, só a frente de outra) e gere a folha de impressão apenas com elas";
+      btnRep.disabled = itens.length === 0;
+      btnRep.onclick = () => abrirPecasReposicao(leva, grupos);
+      botoes.appendChild(btnRep);
     }
 
     // PDF para a costureira: simulações, arte plana e lista de cada time.

@@ -2114,7 +2114,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261130c";
+const VERSAO_MOCKUP3D = "20261130d";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -6287,7 +6287,12 @@ async function montarBlocosDoGrupo(g, op, etapa, prog, rotulo) {
   // Fases do time: carregar/converter 0–80%, montar 80–85%, escrever 85–100%.
   for (const [alunoId, camisetas] of partes) {
     const timeParte = alunoId ? timeDaCamiseta(timeComum, alunoId, g.versao) : time;
-    const pecasIds = pecasDoTime(timeParte);
+    let pecasIds = pecasDoTime(timeParte);
+    // Reposição: todas com peças escolhidas → carrega só essas.
+    if (camisetas.every((c) => Array.isArray(c._pecas))) {
+      const usadas = new Set(camisetas.flatMap((c) => c._pecas));
+      pecasIds = pecasIds.filter((p) => usadas.has(p));
+    }
     const tamanhos = [...new Set(camisetas.map((c) => c.tamanho))];
     const base = iParte / partes.size;
     rec = await carregarRecursosDoTime(timeParte, tamanhos, pecasIds, op.dpi,
@@ -6685,6 +6690,7 @@ function agruparLinhasPorTime(linhas) {
 // rolo), por modelo — a aba Produção mostra por modelo e o total do lote.
 // `porModelo`: { modelo: metros }.
 async function gravarMetragemDaLeva(levaId, porModelo, larguraCm) {
+  if (geracaoDeReposicao) return; // peças avulsas: não é o comprimento do lote
   if (!levaId || typeof COL_PRODUCAO === "undefined" || !Object.keys(porModelo).length) return;
   const ref = db.collection(COL_PRODUCAO).doc(levaId);
   const args = [];
@@ -6701,11 +6707,16 @@ async function gravarMetragemDaLeva(levaId, porModelo, larguraCm) {
 
 // `opPronta`: opções já escolhidas (geração na nuvem, js/nuvem.js) — sem
 // diálogo; os arquivos saem como downloads.
+// Linhas com `atual._pecas` (aba Produção → Peças de reposição): só essas
+// peças de cada camiseta entram na folha.
+let geracaoDeReposicao = false;
 async function gerarFolhasEps(linhas, nomeBase, levaId, opPronta) {
+  geracaoDeReposicao = linhas.some((l) => l.atual && Array.isArray(l.atual._pecas));
   try {
     return await gerarFolhasEpsInterno(linhas, nomeBase, levaId, opPronta);
   } finally {
     copiaDriveAtual = null;
+    geracaoDeReposicao = false;
   }
 }
 
@@ -6720,7 +6731,11 @@ async function gerarFolhasEpsInterno(linhas, nomeBase, levaId, opPronta) {
     return;
   }
   const nomesTimes = [...new Set([...grupos.values()].map((g) => estadoTimes[g.timeId].time.nome))];
-  const op = opPronta ? { ...opPronta } : await perguntarOpcoesEps(`${linhas.length} camiseta(s) de ${nomesTimes.length} time(s): ${nomesTimes.join(", ")}.`, slugify(nomeBase) || "lote");
+  const nPecasRep = geracaoDeReposicao ? linhas.reduce((t, l) => t + ((l.atual && l.atual._pecas) || []).length, 0) : 0;
+  const resumoGer = geracaoDeReposicao
+    ? `Reposição: ${nPecasRep} peça(s) de ${linhas.length} camiseta(s) de ${nomesTimes.length} time(s): ${nomesTimes.join(", ")}.`
+    : `${linhas.length} camiseta(s) de ${nomesTimes.length} time(s): ${nomesTimes.join(", ")}.`;
+  const op = opPronta ? { ...opPronta } : await perguntarOpcoesEps(resumoGer, slugify(nomeBase) || "lote");
   if (!op) return;
   const destino = op.destino || null;
   const nuvem = op.nuvem;

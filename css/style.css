@@ -3498,3 +3498,16 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 }
 .estudio-voltar:hover { background: #3a3b43; color: #fff; }
 .tema-escuro .estudio.tela-cheia .estudio-corpo.vista-molde { grid-template-columns: minmax(0, 1fr) 300px; }
+
+/* Produção → Peças de reposição */
+.modal-reposicao .modal-form-conteudo { max-width: 720px; width: calc(100vw - 32px); }
+.reposicao-busca { width: 100%; margin: 8px 0; }
+.reposicao-lista { max-height: 55vh; overflow-y: auto; border-top: 1px solid rgba(127,127,127,.25); border-bottom: 1px solid rgba(127,127,127,.25); padding: 4px 0; }
+.reposicao-lista h4 { margin: 10px 0 4px; }
+.reposicao-linha { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 4px; border-radius: 6px; }
+.reposicao-linha.marcada { background: rgba(46, 160, 67, .12); }
+.reposicao-camiseta { flex: 1 1 180px; min-width: 0; }
+.reposicao-pecas { display: flex; flex-wrap: wrap; gap: 2px 10px; flex: 2 1 300px; }
+.reposicao-pecas label { margin: 0; white-space: nowrap; }
+.reposicao-rodape { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 10px; }
+.reposicao-total { margin-right: auto; font-weight: 600; }

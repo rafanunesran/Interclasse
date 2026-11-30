@@ -1264,7 +1264,10 @@ const EPS = (function () {
     camisetas.forEach((camOrig) => {
       // O nome do time serve aos textos da etiqueta (campo "time").
       const cam = { ...camOrig, nomeTime: op.nomeTime || "" };
+      // Reposição: só as peças escolhidas desta camiseta (`_pecas`).
+      const soPecas = Array.isArray(cam._pecas) ? cam._pecas : null;
       pecasIds.forEach((pecaId) => {
+        if (soPecas && !soPecas.includes(pecaId)) return;
         const virtual = !!PECAS_VIRTUAIS[pecaId];
         const moldesPeca = (moldes.pecas || {})[pecaId] || {};
         const molde = virtual ? moldeVirtual(moldes, layout, pecaId, cam.tamanho) : moldesPeca[cam.tamanho];

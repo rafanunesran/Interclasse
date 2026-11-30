@@ -44,6 +44,11 @@ async function pedirGeracaoNaNuvem(linhas, nomeBase, levaId, op) {
     levaId, nomeBase,
     itens: linhas.map((l) => l.item && l.item.id).filter(Boolean),
     nCamisetas: linhas.length,
+    // Reposição: { itemId: [peças] } — só essas peças de cada camiseta.
+    pecas: linhas.reduce((m, l) => {
+      if (l.item && l.atual && Array.isArray(l.atual._pecas)) m[l.item.id] = l.atual._pecas;
+      return m;
+    }, {}),
     op,
     status: "na fila", etapa: "Esperando a máquina começar…", pct: 0,
     avisos: [], arquivos: [], previas: [],
@@ -106,7 +111,8 @@ function htmlTrabalhoNuvem(t) {
     t.runUrl ? `<a href="${escAttr(t.runUrl)}" target="_blank" rel="noopener">Ver execução</a>` : ""
   ].filter(Boolean).join(" · ");
   const op = t.op || {};
-  const resumoOp = [`${t.nCamisetas || "?"} camiseta(s)`, (op.formato || "pdf").toUpperCase(), op.juntar ? "todos juntos" : "um por time", `${op.dpi || 600} dpi`].join(" · ");
+  const nRep = Object.values(t.pecas || {}).reduce((s, p) => s + p.length, 0);
+  const resumoOp = [nRep ? `reposição: ${nRep} peça(s)` : `${t.nCamisetas || "?"} camiseta(s)`, (op.formato || "pdf").toUpperCase(), op.juntar ? "todos juntos" : "um por time", `${op.dpi || 600} dpi`].join(" · ");
   return `<div class="nuvem-trabalho st-${escAttr(st.replace(/\s/g, "-"))}" data-trabalho="${escAttr(t.id)}">
     <div class="nuvem-trabalho-topo"><strong>${t.origem === "local" ? "💾 Cópia no Drive" : "☁️ " + escapeHtmlAdmin(ROTULO_STATUS_NUVEM[st] || st)}</strong>
       <span class="pix-ajuda">${fmtDataHora(t.criadoEmMs)} · ${escapeHtmlAdmin(resumoOp)}</span>
@@ -166,7 +172,9 @@ async function executarTrabalhoNuvem(id, runUrl) {
   const ids = new Set(t.itens || []);
   const itens = estadoLevas[t.levaId].itens.filter((i) => !ids.size || ids.has(i.id));
   if (!itens.length) throw new Error("O lote não tem as camisetas deste pedido (foram tiradas do lote?).");
-  const linhas = agruparPorModelo(itens).flatMap((g) => g.linhas);
+  const pecas = t.pecas || {};
+  const linhas = agruparPorModelo(itens).flatMap((g) => g.linhas)
+    .map((l) => (pecas[l.item.id] ? { ...l, atual: { ...l.atual, _pecas: pecas[l.item.id] } } : l));
 
   const lerTela = () => {
     const m = document.querySelector(".modal-progresso-eps");
