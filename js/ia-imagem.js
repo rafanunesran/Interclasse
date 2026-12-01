@@ -83,11 +83,28 @@ const IAImagem = (function () {
   }
 
   // Foto escolhida → JPEG de no máximo 1600 px (o servidor aceita até ~4 MB).
+  async function abrirBitmap(file) {
+    try {
+      return await createImageBitmap(file);
+    } catch (e) {
+      // Alguns formatos (HEIC no Safari) só abrem por <img>.
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        await new Promise((ok, falha) => { img.onload = ok; img.onerror = () => falha(e); img.src = url; });
+        return img;
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    }
+  }
+
   async function fotoParaEnviar(file) {
-    const bmp = await createImageBitmap(file);
-    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const bmp = await abrirBitmap(file);
+    const bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
+    const k = Math.min(1, 1600 / Math.max(bw, bh));
     const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.width = Math.round(bw * k); c.height = Math.round(bh * k);
     const ctx = c.getContext("2d");
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, c.width, c.height);
@@ -205,7 +222,7 @@ const IAImagem = (function () {
     const prontos = [];    // [{ nome, canvas }]
     const j = janela("Extrair artes de uma foto (IA)", "scan", `
       <div class="ferr-img-corpo">
-        <div class="ia-resultados"><p class="ia-vazio">Escolha a foto de uma peça pronta (camiseta, uniforme, caneca…). A IA lista os elementos da arte e recria cada um que você marcar como arquivo separado.</p></div>
+        <div class="ia-resultados"><p class="ia-vazio">Escolha a foto de uma peça pronta (camiseta, uniforme, caneca…) — ou solte/cole a foto aqui. A IA lista os elementos da arte e recria cada um que você marcar como arquivo separado.</p></div>
         <div class="ferr-img-ajustes">
           <button type="button" class="secundario" data-foto>${icone("image")} Escolher a foto</button>
           <div class="ia-foto oculto"></div>
@@ -236,32 +253,43 @@ const IAImagem = (function () {
       btExtrair.classList.toggle("oculto", !elementos.length);
     };
 
-    $("[data-foto]").onclick = () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = "image/*";
-      inp.onchange = async () => {
-        const f = inp.files && inp.files[0];
-        if (!f) return;
-        try {
-          const p = await fotoParaEnviar(f);
-          foto = { ...p, nome: f.name.replace(/\.[^.]+$/, "") };
-          const box = $(".ia-foto");
-          box.innerHTML = "";
-          const img = document.createElement("img");
-          img.src = p.canvas.toDataURL("image/jpeg", 0.8);
-          box.appendChild(img);
-          box.classList.remove("oculto");
-          btAnalisar.classList.remove("oculto");
-          elementos = [];
-          desenharElementos();
-          msg.textContent = "";
-        } catch (e) {
-          msg.textContent = "Não foi possível abrir esta foto.";
-        }
-      };
-      inp.click();
+    const receberFoto = async (f) => {
+      if (!f) return;
+      msg.textContent = "Abrindo a foto…";
+      try {
+        const p = await fotoParaEnviar(f);
+        foto = { ...p, nome: (f.name || "foto").replace(/\.[^.]+$/, "") };
+        const box = $(".ia-foto");
+        box.innerHTML = "";
+        const img = document.createElement("img");
+        img.src = p.canvas.toDataURL("image/jpeg", 0.8);
+        box.appendChild(img);
+        box.classList.remove("oculto");
+        btAnalisar.classList.remove("oculto");
+        elementos = [];
+        desenharElementos();
+        msg.textContent = "Agora toque em Ver os elementos.";
+      } catch (e) {
+        console.error(e);
+        msg.textContent = /heic|heif/i.test((f.type || "") + (f.name || ""))
+          ? "Este navegador não abre fotos HEIC (iPhone). Salve a foto como JPG ou PNG e tente de novo."
+          : "Não foi possível abrir esta foto. Use JPG, PNG ou WEBP.";
+      }
     };
+    $("[data-foto]").onclick = async () => receberFoto(await escolherArquivos("image/*,.jpg,.jpeg,.png,.webp,.heic"));
+    // Também dá para soltar a foto na janela ou colar (Ctrl+V).
+    j.el.addEventListener("dragover", (ev) => { ev.preventDefault(); });
+    j.el.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      const f = [...((ev.dataTransfer && ev.dataTransfer.files) || [])].find((x) => /^image\//.test(x.type) || /\.(jpe?g|png|webp|heic)$/i.test(x.name));
+      if (f) receberFoto(f);
+    });
+    const colar = (ev) => {
+      if (!j.el.isConnected) { document.removeEventListener("paste", colar); return; }
+      const f = [...((ev.clipboardData && ev.clipboardData.files) || [])].find((x) => /^image\//.test(x.type));
+      if (f) { ev.preventDefault(); receberFoto(f); }
+    };
+    document.addEventListener("paste", colar);
 
     btAnalisar.onclick = async () => {
       if (!foto) return;
