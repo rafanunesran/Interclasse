@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261201f";
+const VERSAO_MOCKUP3D = "20261201g";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2916,7 +2916,9 @@ function desenharEditorLayout() {
             ${ferramenta("logo", "tag", "Adicionar logo da empresa")}
             ${ferramenta("detalhe", "waves", "Adicionar detalhe da manga")}
             ${ferramenta("imagem", "image", "Adicionar imagem própria (TIFF CMYK, PNG 600 dpi ou EPS): patrocinador, selo, desenho… Também dá para soltar o arquivo no desenho ou colar com Ctrl+V")}
-            ${ferramenta("biblioteca", "library", "Biblioteca: pôr na peça uma arte guardada (fundos, logos, figuras, textos)")}`}
+            ${ferramenta("biblioteca", "library", "Biblioteca: pôr na peça uma arte guardada (fundos, logos, figuras, textos)")}
+            ${ferramenta("ia-gerar", "sparkles", "Gerar imagem com IA (texto → figura ou fundo)")}
+            ${ferramenta("ia-extrair", "scan", "Extrair artes de uma foto com IA (fundo, mascote, escudo, logos)")}`}
             <div class="ferramenta-grupo">
               <button type="button" class="ferramenta" data-ferramenta="forma" title="Formas (U): escolha e arraste no molde para desenhar" aria-label="Formas">${icone("shapes")}</button>
               <div class="menu-formas" role="menu">${Object.entries(EPS.FORMAS).map(([v, t]) =>
@@ -5239,6 +5241,12 @@ async function adicionarImagemLayout(arquivoDado, ponto) {
 }
 
 async function adicionarElementoLayout(tipo) {
+  if (tipo === "ia-gerar" || tipo === "ia-extrair") {
+    if (!exigirDriveProducao()) return;
+    const usar = (file) => adicionarImagemLayout(file);
+    if (tipo === "ia-gerar") IAImagem.abrirGerador(usar); else IAImagem.abrirExtrator(usar);
+    return;
+  }
   if (tipo === "biblioteca") {
     const arquivo = await Biblioteca.escolher();
     if (arquivo) adicionarImagemLayout(arquivo);

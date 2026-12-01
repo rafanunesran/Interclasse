@@ -114,3 +114,20 @@ o status virar **Pago** sozinho. Os logs das funções aparecem no painel da Ver
 
 Para voltar ao PIX estático direto (grátis, sem taxa), basta **desmarcar** "Ativar Mercado
 Pago" no Super Admin.
+
+## IA de imagem (gerador e extrator do editor)
+
+`api/ia-imagem.js` atende os botões **Gerar imagem com IA** e **Extrair artes de uma foto** da
+barra do editor. Usa o **Google Gemini** (`lib/ia.js`); só a equipe logada (master ou membro
+dono/admin/produção da empresa) consegue chamar — o site manda o ID token do Firebase.
+
+1. Crie a chave em https://aistudio.google.com/apikey (o projeto do Google precisa ter
+   faturamento ligado para gerar imagens).
+2. Na Vercel, cadastre `GEMINI_API_KEY` e **republique** este backend.
+3. Opcionais: `GEMINI_IMAGE_MODEL` (padrão `gemini-2.5-flash-image`), `GEMINI_TEXT_MODEL`
+   (padrão `gemini-2.5-flash`), `GEMINI_IMAGE_SIZE` (`2K`/`4K`, nos modelos que aceitam) e
+   `IA_LIMITE_DIARIO` (imagens por dia por empresa, padrão 100).
+
+Cada imagem gerada ou extraída é anotada em `usoIa` (na empresa ou na raiz) com o dia, quem
+pediu e o modelo — é a base para cobrar créditos depois. O site usa a mesma URL do backend
+cadastrada em **Super Admin → Pagamentos**.
