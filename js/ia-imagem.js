@@ -96,6 +96,20 @@ const IAImagem = (function () {
     return { canvas: c, b64: c.toDataURL("image/jpeg", 0.9).split(",")[1] };
   }
 
+  // Saldo de créditos de IA da empresa (creditosIa/{org}); sem documento,
+  // não mostra nada (sem limite).
+  function mostrarSaldo(el, saldo) {
+    if (!el) return;
+    if (typeof saldo === "number") { el.textContent = "Créditos de IA da empresa: " + saldo; return; }
+    try {
+      const id = typeof MODO_ORGS !== "undefined" && MODO_ORGS ? ORG_ID : "raiz";
+      db.collection("creditosIa").doc(id).get().then((d) => {
+        const s = d.exists ? d.data().saldo : undefined;
+        el.textContent = typeof s === "number" ? "Créditos de IA da empresa: " + s : "";
+      }).catch(() => {});
+    } catch (e) { /* sem banco (teste) */ }
+  }
+
   function janela(titulo, ic, html) {
     const fundo = document.createElement("div");
     fundo.className = "ferr-img-fundo";
@@ -151,6 +165,7 @@ const IAImagem = (function () {
           <label class="interruptor"><input type="checkbox" data-sem-fundo checked /> <span>Figura sem fundo (desligue para uma arte inteira, como um fundo de camiseta)</span></label>
           <button type="button" class="botao-acento" data-gerar>${icone("sparkles")} Gerar</button>
           <p class="ia-msg" aria-live="polite"></p>
+          <p class="ia-saldo"></p>
           <p class="pix-ajuda">${AVISO_RESOLUCAO}</p>
         </div>
       </div>`);
@@ -158,7 +173,8 @@ const IAImagem = (function () {
     j.el.querySelectorAll("[data-grupo]").forEach((g) => g.querySelectorAll("[data-val]").forEach((b) => {
       b.onclick = () => { g.querySelectorAll("[data-val]").forEach((x) => x.classList.toggle("ativo", x === b)); op[g.dataset.grupo] = b.dataset.val; };
     }));
-    const msg = $(".ia-msg"), lista = $(".ia-resultados"), btGerar = $("[data-gerar]"), txt = $("[data-prompt]");
+    const msg = $(".ia-msg"), lista = $(".ia-resultados"), btGerar = $("[data-gerar]"), txt = $("[data-prompt]"), saldo = $(".ia-saldo");
+    mostrarSaldo(saldo);
     txt.focus();
     btGerar.onclick = async () => {
       const prompt = txt.value.trim();
@@ -167,6 +183,7 @@ const IAImagem = (function () {
       msg.textContent = "Gerando… (pode levar até um minuto)";
       try {
         const r = await chamar({ acao: "gerar", prompt, estilo: op.estilo, formato: op.formato, semFundo: $("[data-sem-fundo]").checked });
+        if (typeof r.saldo === "number") mostrarSaldo(saldo, r.saldo);
         const c = await resultado(r);
         const vazio = lista.querySelector(".ia-vazio");
         if (vazio) vazio.remove();
@@ -197,11 +214,13 @@ const IAImagem = (function () {
           <button type="button" class="botao-acento oculto" data-extrair>${icone("sparkles")} Extrair os marcados</button>
           <button type="button" class="secundario oculto" data-zip>${icone("download")} Baixar todos (ZIP)</button>
           <p class="ia-msg" aria-live="polite"></p>
+          <p class="ia-saldo"></p>
           <p class="pix-ajuda">Ver os elementos não conta no limite; cada elemento extraído conta uma imagem. A IA recria o desenho a partir da foto: confira os detalhes antes de imprimir. ${AVISO_RESOLUCAO}</p>
         </div>
       </div>`);
     const $ = (s) => j.el.querySelector(s);
-    const msg = $(".ia-msg"), lista = $(".ia-resultados"), caixaEl = $(".ia-elementos");
+    const msg = $(".ia-msg"), lista = $(".ia-resultados"), caixaEl = $(".ia-elementos"), saldo = $(".ia-saldo");
+    mostrarSaldo(saldo);
     const btAnalisar = $("[data-analisar]"), btExtrair = $("[data-extrair]"), btZip = $("[data-zip]");
 
     const desenharElementos = () => {
@@ -274,6 +293,7 @@ const IAImagem = (function () {
         msg.textContent = `Extraindo ${i + 1} de ${marcados.length}: ${e.nome}…`;
         try {
           const r = await chamar({ acao: "extrair", imagem: foto.b64, elemento: { nome: e.nome, tipo: e.tipo, descricao: e.descricao } });
+          if (typeof r.saldo === "number") mostrarSaldo(saldo, r.saldo);
           const c = await resultado(r);
           const nome = (foto.nome ? foto.nome + " - " : "") + e.nome;
           prontos.push({ nome, canvas: c });
@@ -283,7 +303,7 @@ const IAImagem = (function () {
           console.error(err);
           falhas++;
           msg.textContent = e.nome + ": " + (err.message || "falhou");
-          if (/limite|chave|servidor|login|equipe/i.test(err.message || "")) break;
+          if (/limite|créditos|chave|servidor|login|equipe/i.test(err.message || "")) break;
         }
       }
       if (!falhas) msg.textContent = "Pronto. Use Pôr na peça em cada um, ou baixe todos.";

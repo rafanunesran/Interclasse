@@ -3507,6 +3507,8 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .ia-cartao-botoes button { margin: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 6px 9px; font-size: 0.8rem; }
 .ia-cartao-botoes .botao-acento { flex: 1; }
 .ia-janela textarea { margin: 0; width: 100%; resize: vertical; font: inherit; }
+.ia-saldo { margin: 0; font-size: 0.78rem; color: #9ca3af; }
+.ia-saldo:empty { display: none; }
 .ia-msg { margin: 0; font-size: 0.82rem; color: #fdba74; min-height: 1em; }
 .ia-foto img { width: 100%; max-height: 220px; object-fit: contain; border-radius: 8px; background: #fff; }
 .ia-elementos { display: flex; flex-direction: column; gap: 6px; }

@@ -182,6 +182,14 @@ service cloud.firestore {
       }
     }
 
+    // Créditos de IA de cada empresa (o id é a org; "raiz" sem empresa). Só
+    // o master dá ou tira créditos; a equipe da empresa vê o saldo. O backend
+    // (Admin SDK) desconta a cada imagem.
+    match /creditosIa/{org} {
+      allow read: if ehMaster() || producaoDe(org) || (org == "raiz" && ehProducao());
+      allow write: if ehMaster();
+    }
+
     // Biblioteca de artes (js/biblioteca.js): imagens guardadas pela equipe
     // para usar de novo no editor. Interno da produção.
     match /biblioteca/{itemId} {

@@ -141,20 +141,63 @@ const elMsgEmpresas = document.getElementById("msgEmpresas");
 function iniciarEmpresas() {
   if (!elCardEmpresas || !MODO_ORGS) return;
   elCardEmpresas.classList.remove("oculto");
-  db.collection("orgs").onSnapshot((snap) => {
-    const linhas = snap.docs.map((d) => {
+  let orgsSnap = null;
+  let creditos = {};
+  const desenhar = () => {
+    if (!orgsSnap) return;
+    const celCreditos = (id) => {
+      const c = creditos[id];
+      const txt = c && typeof c.saldo === "number" ? `<strong>${c.saldo}</strong>` : "sem limite";
+      return `<td>${txt} <button type="button" class="secundario botao-pequeno" data-creditos="${escaparHtml(id)}">Créditos</button></td>`;
+    };
+    const linhas = orgsSnap.docs.map((d) => {
       const atual = d.id === ORG_ID;
-      return `<tr><td>${escaparHtml(d.data().nome || d.id)}</td><td><code>${escaparHtml(d.id)}</code></td>
+      return `<tr><td>${escaparHtml(d.data().nome || d.id)}</td><td><code>${escaparHtml(d.id)}</code></td>${celCreditos(d.id)}
         <td>${atual ? "<strong>aberta agora</strong>" : `<a href="superadmin.html?org=${encodeURIComponent(d.id)}">Abrir painel</a>`}</td></tr>`;
     });
-    if (!snap.docs.some((d) => d.id === ORG_ID)) {
-      linhas.unshift(`<tr><td><em>(ainda sem cadastro)</em></td><td><code>${escaparHtml(ORG_ID)}</code></td><td><strong>aberta agora</strong></td></tr>`);
+    if (!orgsSnap.docs.some((d) => d.id === ORG_ID)) {
+      linhas.unshift(`<tr><td><em>(ainda sem cadastro)</em></td><td><code>${escaparHtml(ORG_ID)}</code></td>${celCreditos(ORG_ID)}<td><strong>aberta agora</strong></td></tr>`);
     }
-    elListaEmpresas.innerHTML = `<table class="tabela-equipe"><thead><tr><th>Empresa</th><th>Id</th><th></th></tr></thead><tbody>${linhas.join("")}</tbody></table>`;
+    elListaEmpresas.innerHTML = `<table class="tabela-equipe"><thead><tr><th>Empresa</th><th>Id</th><th>Créditos de IA</th><th></th></tr></thead><tbody>${linhas.join("")}</tbody></table>
+      <p class="ajuda">Cada imagem gerada ou extraída pela IA gasta 1 crédito da empresa. "Sem limite": a empresa não paga por crédito (vale só o limite do dia do servidor).</p>`;
+    elListaEmpresas.querySelectorAll("[data-creditos]").forEach((b) => (b.onclick = () => mudarCreditosIa(b.dataset.creditos, creditos[b.dataset.creditos])));
+  };
+  db.collection("creditosIa").onSnapshot((snap) => {
+    creditos = {};
+    snap.forEach((d) => { creditos[d.id] = d.data(); });
+    desenhar();
+  }, (e) => console.warn("Créditos de IA:", e));
+  db.collection("orgs").onSnapshot((snap) => {
+    orgsSnap = snap;
+    desenhar();
   }, (e) => {
     console.warn("Empresas:", e);
     mostrarMensagem(elMsgEmpresas, "Não foi possível ler as empresas. Publique o firestore.rules atualizado.", "erro");
   });
+}
+
+// Dá (ou tira) créditos de IA de uma empresa. Vazio = sem limite.
+async function mudarCreditosIa(org, atual) {
+  const saldo = atual && typeof atual.saldo === "number" ? atual.saldo : null;
+  const r = prompt(`Créditos de IA de "${org}" (agora: ${saldo === null ? "sem limite" : saldo}).\n` +
+    "Digite +100 para somar, -20 para tirar, 500 para definir o saldo, ou deixe vazio para \"sem limite\".", "+100");
+  if (r === null) return;
+  const t = r.trim();
+  const ref = db.collection("creditosIa").doc(org);
+  try {
+    if (!t) {
+      await ref.delete();
+      return;
+    }
+    const n = Number(t.replace(",", "."));
+    if (!Number.isFinite(n)) { alert("Número inválido."); return; }
+    const novo = /^[+-]/.test(t) ? Math.max(0, (saldo || 0) + n) : Math.max(0, n);
+    await ref.set({ saldo: Math.round(novo), atualizadoEm: firebase.firestore.FieldValue.serverTimestamp(),
+      atualizadoPor: (auth.currentUser && auth.currentUser.email) || "" }, { merge: true });
+  } catch (e) {
+    console.error(e);
+    alert("Não foi possível gravar os créditos (publique o firestore.rules atualizado).");
+  }
 }
 
 if (elFormEmpresa) {
