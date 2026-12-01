@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261201c";
+const VERSAO_MOCKUP3D = "20261201d";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2387,6 +2387,8 @@ function criarPreviaArteTime(timeId, timeComum) {
       </div>
       <button type="button" class="secundario ${previaTime.modo === "mockup" ? "" : "oculto"}" data-so-mockup data-girar-3d>${icone("rotate-3d")} Girar 3D</button>
       <button type="button" class="secundario ${previaTime.modo === "mockup" ? "" : "oculto"}" data-so-mockup data-baixar-mockup>${icone("download")} Baixar PNG</button>
+      <button type="button" class="secundario oculto" data-foto-3d title="Foto em alta da vista do 3D">${icone("camera")} Foto 3D</button>
+      <button type="button" class="secundario oculto" data-video-3d title="Vídeo da camiseta girando (360°), para mandar ao cliente">${icone("video")} Vídeo 360°</button>
     </div>
     <div class="previa-area"></div>
     <p class="pix-ajuda previa-nota"></p>
@@ -2415,6 +2417,7 @@ function criarPreviaArteTime(timeId, timeComum) {
   let esperandoFonte = false;
   const desenhar = () => {
     if (vivo3d) { vivo3d.destruir(); vivo3d = null; }
+    wrap.querySelectorAll("[data-foto-3d], [data-video-3d]").forEach((b) => b.classList.add("oculto"));
     const tamAtual = tamanhoDaPrevia();
     const prod = producaoDoTime(time);
     // A fonte do time ainda não chegou: desenha de novo quando chegar.
@@ -2514,6 +2517,10 @@ function criarPreviaArteTime(timeId, timeComum) {
       area.innerHTML = '<div class="mockup-3d-vivo"></div>';
       vivo3d = await M.visualizador(area.firstChild, pecas);
       nota.textContent = "Arraste para girar; use a roda do mouse (ou dois dedos) para aproximar.";
+      const btFoto = wrap.querySelector("[data-foto-3d]"), btVideo = wrap.querySelector("[data-video-3d]");
+      btFoto.classList.remove("oculto");
+      btVideo.classList.remove("oculto");
+      M.ligarBotoesCaptura(btFoto, btVideo, () => vivo3d, "mockup-" + (slugify(time.nome) || "time"), (t) => { nota.textContent = t; });
     } catch (e) {
       console.error(e);
       area.innerHTML = '<div class="vazio-lista"><p>Não foi possível abrir o 3D.</p></div>';

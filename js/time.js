@@ -272,7 +272,7 @@ function renderizarGaleria() {
 // girar a camiseta em 3D. O three.js, os modelos e as texturas só são
 // baixados ao tocar no botão (js/mockup3d.js).
 
-const VERSAO_MOCKUP3D = "20261201c";
+const VERSAO_MOCKUP3D = "20261201d";
 let botao3d = null;
 
 // Texturas do 3D da oficial (versao "") ou de outra versão do time.
@@ -393,6 +393,9 @@ async function abrirVer3D() {
       <span class="selo-goleiro modal-3d-selo oculto"></span>
       <div class="modal-3d-palco"></div>
       ${timeAtual.marcaDagua === true ? '<span class="marca-overlay" aria-hidden="true"></span>' : ""}
+      ${timeAtual.marcaDagua === true ? "" : `<div class="modal-3d-acoes oculto">
+        <button type="button" data-foto-3d title="Baixar uma foto em alta desta vista">${icone("camera")} Foto</button>
+        <button type="button" data-video-3d title="Baixar um vídeo da camiseta girando (360°)">${icone("video")} Vídeo 360°</button></div>`}
       <p class="modal-3d-aviso">Carregando o 3D…</p>
     </div>`;
   document.body.appendChild(fundo);
@@ -432,6 +435,12 @@ async function abrirVer3D() {
       if (vivo) { vivo.destruir(); vivo = null; }
       vivo = await M.visualizador(palco, pecas);
       aviso.textContent = "Arraste para girar · dois dedos para aproximar";
+      const acoes = fundo.querySelector(".modal-3d-acoes");
+      if (acoes) {
+        acoes.classList.remove("oculto");
+        const nome = "camiseta-" + (slugify(timeAtual.nome || "") || "time") + (versao ? "-" + slugify(versao) : "");
+        M.ligarBotoesCaptura(acoes.querySelector("[data-foto-3d]"), acoes.querySelector("[data-video-3d]"), () => vivo, nome, (t) => { aviso.textContent = t; });
+      }
     } catch (e) {
       console.error(e);
       if (minha === vez) aviso.textContent = e.message || "Não foi possível abrir o 3D.";

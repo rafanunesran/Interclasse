@@ -623,11 +623,12 @@ async function visualizador(container, pecas, opcoes) {
   let ativo = true;
   let visivel = true;
   let pedido = 0;
+  let gravando = false; // foto/vídeo: o laço normal não desenha
   // Desenha só quando precisa: girando sozinho, ao arrastar/aproximar ou ao
   // mudar de tamanho — e nada com a aba escondida ou o palco fora da tela.
   const quadro = () => {
     pedido = 0;
-    if (!ativo || !visivel || document.hidden) return;
+    if (!ativo || !visivel || document.hidden || gravando) return;
     controles.update();
     r.render(cena, camera);
     if (controles.autoRotate) pedir();
@@ -636,7 +637,9 @@ async function visualizador(container, pecas, opcoes) {
   controles.addEventListener("start", () => (controles.autoRotate = false));
   controles.addEventListener("change", pedir);
   const ajustar = () => {
+    if (gravando) return;
     const w = container.clientWidth || 400, h = container.clientHeight || 500;
+    r.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     r.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -697,6 +700,87 @@ async function visualizador(container, pecas, opcoes) {
       animacao = requestAnimationFrame(passo);
     },
     girar(ligar) { controles.autoRotate = !!ligar; pedir(); },
+    // Foto em alta da vista atual (canvas `largura` × `altura`).
+    foto(largura, altura) {
+      const W = largura || 2160, H = altura || 2700;
+      controles.autoRotate = false;
+      gravando = true;
+      try {
+        r.setPixelRatio(1);
+        r.setSize(W, H, false);
+        camera.aspect = W / H;
+        camera.updateProjectionMatrix();
+        r.render(cena, camera);
+        const c = document.createElement("canvas");
+        c.width = W; c.height = H;
+        c.getContext("2d").drawImage(r.domElement, 0, 0);
+        return c;
+      } finally {
+        gravando = false;
+        ajustar();
+      }
+    },
+    // Vídeo de uma volta inteira (360°) em `segundos`, `largura` × `altura`
+    // (padrão 1080 × 1350). Grava o próprio canvas (MediaRecorder): MP4
+    // quando o navegador sabe, senão WebM. Resolve { blob, extensao }.
+    async video(o) {
+      const op2 = o || {};
+      if (typeof MediaRecorder === "undefined" || !r.domElement.captureStream) throw new Error("Este navegador não grava vídeo.");
+      const W = op2.largura || 1080, H = op2.altura || 1350, seg = op2.segundos || 8;
+      const tipos = ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+      const tipo = tipos.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      controles.autoRotate = false;
+      controles.enabled = false;
+      cancelAnimationFrame(animacao);
+      gravando = true;
+      const dist = camera.position.distanceTo(controles.target);
+      const rel = camera.position.clone().sub(controles.target);
+      const a0 = Math.atan2(rel.x, rel.z), y = rel.y;
+      const hz = Math.sqrt(Math.max(0.01, dist * dist - y * y));
+      const posAntes = camera.position.clone();
+      const pos = (a) => {
+        camera.position.set(controles.target.x + hz * Math.sin(a), controles.target.y + y, controles.target.z + hz * Math.cos(a));
+        camera.lookAt(controles.target);
+      };
+      try {
+        r.setPixelRatio(1);
+        r.setSize(W, H, false);
+        camera.aspect = W / H;
+        camera.updateProjectionMatrix();
+        pos(a0);
+        r.render(cena, camera);
+        const fluxo = r.domElement.captureStream(30);
+        const rec = new MediaRecorder(fluxo, { ...(tipo ? { mimeType: tipo } : {}), videoBitsPerSecond: 10e6 });
+        const pedacos = [];
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) pedacos.push(e.data); };
+        const fim = new Promise((ok) => (rec.onstop = ok));
+        rec.start(500);
+        await new Promise((ok) => {
+          const t0 = performance.now();
+          const passo = (t) => {
+            if (!ativo) return ok();
+            const k = Math.min(1, (t - t0) / (seg * 1000));
+            pos(a0 + k * Math.PI * 2);
+            r.render(cena, camera);
+            if (op2.progresso) op2.progresso(k);
+            if (k < 1) requestAnimationFrame(passo);
+            else setTimeout(ok, 120);
+          };
+          requestAnimationFrame(passo);
+        });
+        rec.stop();
+        await fim;
+        fluxo.getTracks().forEach((t) => t.stop());
+        const mime = (rec.mimeType || tipo || "video/webm").split(";")[0];
+        return { blob: new Blob(pedacos, { type: mime }), extensao: /mp4/.test(mime) ? "mp4" : "webm" };
+      } finally {
+        gravando = false;
+        controles.enabled = true;
+        camera.position.copy(posAntes);
+        camera.lookAt(controles.target);
+        if (ativo) ajustar();
+      }
+    },
     destruir() {
       cancelAnimationFrame(animacao);
       ativo = false;
@@ -712,6 +796,50 @@ async function visualizador(container, pecas, opcoes) {
   };
 }
 
-const Mockup3D = { renderizar, visualizador, suportado, preparar, CAL, MODELOS };
+// Baixa um arquivo gerado (foto ou vídeo do 3D).
+function baixar(nome, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// Botões "Foto" e "Vídeo 360°" para um visualizador: `obter()` devolve o
+// visualizador vivo (ou null), `nome` é o começo do nome dos arquivos e
+// `aviso(texto)` mostra o andamento.
+function ligarBotoesCaptura(btFoto, btVideo, obter, nome, aviso) {
+  const msg = aviso || (() => {});
+  if (btFoto) btFoto.onclick = () => {
+    const v = obter();
+    if (!v) return;
+    try {
+      v.foto().toBlob((b) => { if (b) baixar(nome + "-3d.png", b); }, "image/png");
+    } catch (e) {
+      console.error(e);
+      msg(e.message || "Não foi possível tirar a foto.");
+    }
+  };
+  if (btVideo) btVideo.onclick = async () => {
+    const v = obter();
+    if (!v || btVideo.disabled) return;
+    btVideo.disabled = true;
+    try {
+      const { blob, extensao } = await v.video({ progresso: (k) => msg(`Gravando o vídeo 360°… ${Math.round(k * 100)}%`) });
+      baixar(nome + "-360." + extensao, blob);
+      msg("Vídeo pronto (baixado)." + (extensao === "webm" ? " Este navegador grava em WebM; o WhatsApp do celular pode pedir MP4 — no Chrome atualizado ou no Safari sai MP4." : ""));
+    } catch (e) {
+      console.error(e);
+      msg(e.message || "Não foi possível gravar o vídeo.");
+    } finally {
+      btVideo.disabled = false;
+    }
+  };
+}
+
+const Mockup3D = { renderizar, visualizador, suportado, preparar, baixar, ligarBotoesCaptura, CAL, MODELOS };
 window.Mockup3D = Mockup3D;
 export default Mockup3D;
