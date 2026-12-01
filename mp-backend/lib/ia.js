@@ -3,14 +3,23 @@
 // Modelos trocáveis por env var:
 //   GEMINI_IMAGE_MODEL (padrão gemini-2.5-flash-image) — gerar e recriar imagens;
 //   GEMINI_TEXT_MODEL  (padrão gemini-2.5-flash) — olhar a foto e listar os elementos;
-//   GEMINI_IMAGE_SIZE  (opcional: "2K" ou "4K", só nos modelos que aceitam).
+//   GEMINI_IMAGE_SIZE  (opcional: "2K", só nos modelos que aceitam; 4K passa
+//                       do limite de resposta da Vercel).
+// Para mais fidelidade (texto e detalhe), dá para usar o modelo Pro de
+// imagem do Gemini em GEMINI_IMAGE_MODEL; se o nome não existir para a
+// chave, cai no padrão sozinho.
 // O Gemini não devolve fundo transparente: a arte vem num fundo liso
 // magenta (#FF00FF) e o site tira esse fundo depois (Tirar fundo).
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 const modeloImagem = () => process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+// Resposta da Vercel tem limite de ~4,5 MB: imagem maior não chega ao site.
+const MAX_B64 = 4.2e6;
 const modeloTexto = () => process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash";
 
 const PROPORCOES = { quadrado: "1:1", retrato: "2:3", paisagem: "3:2" };
+// Proporções que o Gemini aceita (o site manda a mais perto da do recorte).
+const PROPORCOES_OK = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
+const MODELO_IMAGEM_PADRAO = "gemini-2.5-flash-image";
 const FUNDO_LISO = "Place it on a perfectly flat, solid pure magenta background (#FF00FF) with no gradient, no shadow and no texture; do not use magenta anywhere in the artwork itself.";
 
 // Estilos do gerador: o texto que vai junto do pedido.
@@ -63,7 +72,7 @@ async function chamar(modelo, corpo) {
 }
 
 function configImagem(formato) {
-  const imageConfig = { aspectRatio: PROPORCOES[formato] || PROPORCOES.quadrado };
+  const imageConfig = { aspectRatio: PROPORCOES[formato] || (PROPORCOES_OK.includes(formato) ? formato : PROPORCOES.quadrado) };
   if (process.env.GEMINI_IMAGE_SIZE) imageConfig.imageSize = process.env.GEMINI_IMAGE_SIZE;
   return { responseModalities: ["IMAGE"], imageConfig };
 }
@@ -77,13 +86,33 @@ function pegarImagem(partes) {
     throw e;
   }
   const d = p.inlineData || p.inline_data;
+  if (d.data && d.data.length > MAX_B64) {
+    const e = new Error("A imagem da IA ficou grande demais para o servidor da Vercel. Tire (ou baixe para 1K) a variável GEMINI_IMAGE_SIZE.");
+    e.status = 502;
+    throw e;
+  }
   return { b64: d.data, mime: d.mimeType || d.mime_type || "image/png" };
+}
+
+// Chama o modelo de imagem configurado; se ele não existir (nome errado ou
+// ainda não liberado para a chave), tenta o padrão.
+async function chamarImagem(corpo) {
+  const m = modeloImagem();
+  try {
+    return await chamar(m, corpo);
+  } catch (e) {
+    if (m !== MODELO_IMAGEM_PADRAO && /not found|not supported|404|is not available/i.test(e.message)) {
+      console.warn("Modelo " + m + " falhou; usando " + MODELO_IMAGEM_PADRAO + ": " + e.message);
+      return chamar(MODELO_IMAGEM_PADRAO, corpo);
+    }
+    throw e;
+  }
 }
 
 // Gera uma imagem a partir do texto. `semFundo`: no fundo liso (o site tira).
 async function gerar({ prompt, estilo, formato, semFundo }) {
   const texto = [prompt, ESTILOS[estilo] || "", semFundo ? "A single isolated subject. " + FUNDO_LISO : ""].filter(Boolean).join(". ");
-  return pegarImagem(await chamar(modeloImagem(), {
+  return pegarImagem(await chamarImagem({
     contents: [{ role: "user", parts: [{ text: texto }] }],
     generationConfig: configImagem(formato)
   }));
@@ -131,24 +160,47 @@ async function analisar({ imagem }) {
   return { peca: String(dados.peca || "").slice(0, 200), lados, elementos };
 }
 
-// Recria um elemento da foto como arte plana de impressão.
-async function extrair({ imagem, recorte, elemento, formato }) {
+// Recria um elemento da foto como arte plana de impressão (arquivo para a
+// sublimação, não uma foto). A primeira imagem é o recorte do elemento (o
+// que recriar); a segunda, a foto inteira (só para entender cores e
+// detalhes). `outros`: nomes dos elementos que ficam por cima de um fundo e
+// devem sair dele.
+async function extrair({ imagem, recorte, elemento, formato, outros }) {
   const ehFundo = elemento.tipo === "fundo";
-  const texto = (ehFundo
-    ? "From this product photo, recreate ONLY the background artwork/pattern described below as a flat, front-facing, " +
-      "print-ready design filling the whole canvas edge to edge: no garment shape, no folds, no wrinkles, no shadows, no lighting, no other elements on top."
-    : "From this product photo, recreate ONLY the element described below as a flat, front-facing, print-ready artwork: " +
-      "no garment, no fabric texture, no folds, no shadows, no perspective, nothing else around it. " + FUNDO_LISO) +
-    " Keep the original colors, shapes and lettering as faithful as possible, with crisp clean edges. Element: " +
-    elemento.nome + ". " + elemento.descricao +
-    (elemento.caixa ? ` It is located in the first image at [ymin, xmin, ymax, xmax] = [${elemento.caixa.join(", ")}] (0-1000).` : "") +
-    (recorte ? " The second image is a close-up crop of that area of the photo." : "");
-  const partes = [{ inline_data: { mime_type: "image/jpeg", data: imagem } }];
-  if (recorte) partes.push({ inline_data: { mime_type: "image/jpeg", data: recorte } });
-  partes.push({ text: texto });
-  return pegarImagem(await chamar(modeloImagem(), {
+  const regras = [
+    "You are a prepress designer rebuilding a sublimation print file from a photo of a printed garment.",
+    "OUTPUT: one flat 2D digital artwork, as it would look in the original design file BEFORE printing — NOT a photo, NOT a mockup.",
+    "Never draw a shirt, collar, sleeves, seams, mannequin, hanger, fabric texture, folds, wrinkles, shadows, highlights or lighting.",
+    "Undo all perspective, curvature and fabric distortion: straight lines must be straight, circles must be perfect circles, text must be level and readable.",
+    "Uniform flat colors exactly as printed, crisp clean edges, sharp details, high resolution look."
+  ];
+  if (ehFundo) {
+    regras.push(
+      "Recreate ONLY the background pattern/art of this side of the garment, filling the whole canvas edge to edge as a rectangle.",
+      "Remove every element that sits on top of the background" + (outros && outros.length ? " (" + outros.join(", ") + ")" : " (texts, logos, crests, figures, numbers)") +
+        " and fill those areas by continuing the background pattern seamlessly.",
+      "No borders, no margins, no garment outline."
+    );
+  } else {
+    regras.push(
+      "Recreate ONLY this single element, isolated, centered and filling about 90% of the canvas.",
+      "Do NOT include any of the background pattern, texture or other elements behind or around it: only the element itself.",
+      FUNDO_LISO
+    );
+  }
+  regras.push("Element: " + elemento.nome + ". " + elemento.descricao);
+  const partes = [];
+  if (recorte) {
+    partes.push({ text: "Image 1 — the area of the photo with the element to rebuild:" });
+    partes.push({ inline_data: { mime_type: "image/jpeg", data: recorte } });
+    partes.push({ text: "Image 2 — the whole garment photo, for reference only (colors, details" +
+      (elemento.caixa ? `; the element is at [ymin, xmin, ymax, xmax] = [${elemento.caixa.join(", ")}] on a 0-1000 scale` : "") + "):" });
+  }
+  partes.push({ inline_data: { mime_type: "image/jpeg", data: imagem } });
+  partes.push({ text: regras.join("\n") });
+  return pegarImagem(await chamarImagem({
     contents: [{ role: "user", parts: partes }],
-    generationConfig: configImagem(formato || (ehFundo ? "retrato" : "quadrado"))
+    generationConfig: configImagem(formato || (ehFundo ? "3:4" : "1:1"))
   }));
 }
 

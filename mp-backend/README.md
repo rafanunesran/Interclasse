@@ -124,8 +124,11 @@ dono/admin/produção da empresa) consegue chamar — o site manda o ID token do
 1. Crie a chave em https://aistudio.google.com/apikey (o projeto do Google precisa ter
    faturamento ligado para gerar imagens).
 2. Na Vercel, cadastre `GEMINI_API_KEY` e **republique** este backend.
-3. Opcionais: `GEMINI_IMAGE_MODEL` (padrão `gemini-2.5-flash-image`), `GEMINI_TEXT_MODEL`
-   (padrão `gemini-2.5-flash`), `GEMINI_IMAGE_SIZE` (`2K`/`4K`, nos modelos que aceitam) e
+3. Opcionais: `GEMINI_IMAGE_MODEL` (padrão `gemini-2.5-flash-image`; o modelo Pro de imagem do
+   Gemini, se a chave tiver acesso, recria texto e detalhe com mais fidelidade — se o nome não
+   existir, o servidor volta sozinho ao padrão), `GEMINI_TEXT_MODEL`
+   (padrão `gemini-2.5-flash`), `GEMINI_IMAGE_SIZE` (`2K`, nos modelos que aceitam; 4K passa do
+   limite de resposta da Vercel) e
    `IA_LIMITE_DIARIO` (imagens por dia por empresa, padrão 100).
 
 Cada imagem gerada ou extraída é anotada em `usoIa` (na empresa ou na raiz) com o dia, quem

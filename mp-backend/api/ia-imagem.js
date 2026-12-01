@@ -77,7 +77,8 @@ module.exports = async (req, res) => {
       } else {
         const elemento = { nome: String(el.nome), tipo: String(el.tipo || "outro"), descricao: String(el.descricao || ""), caixa: ia.caixaValida(el.caixa) };
         const recorte = typeof corpo.recorte === "string" ? corpo.recorte.replace(/^data:[^,]+,/, "") : "";
-        const r = await ia.extrair({ imagem, recorte, elemento, formato: corpo.formato });
+        const outros = (Array.isArray(corpo.outros) ? corpo.outros : []).slice(0, 15).map((x) => String(x).slice(0, 60));
+        const r = await ia.extrair({ imagem, recorte, elemento, formato: corpo.formato, outros });
         resposta = { imagem: r.b64, mime: r.mime, fundoLiso: elemento.tipo !== "fundo" };
       }
     } catch (e) {

@@ -63,11 +63,47 @@ const IAImagem = (function () {
   }
 
   // Resposta da IA → canvas pronto (sem o fundo liso, quando houver).
+  // Quanto da borda tem a mesma cor (0..1): perto de 1 = fundo liso.
+  function bordaLisa(c) {
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    const { width: w, height: h } = c;
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const cor = FerramentasImagem.corDasBordas(c);
+    if (!cor) return 1;
+    let ok = 0, n = 0;
+    const ver = (x, y) => {
+      const i = (y * w + x) * 4;
+      n++;
+      if (Math.abs(d[i] - cor[0]) + Math.abs(d[i + 1] - cor[1]) + Math.abs(d[i + 2] - cor[2]) < 60) ok++;
+    };
+    for (let x = 0; x < w; x += 2) { ver(x, 0); ver(x, h - 1); }
+    for (let y = 0; y < h; y += 2) { ver(0, y); ver(w - 1, y); }
+    return n ? ok / n : 1;
+  }
+
+  // Resposta da IA → { canvas, aviso? } (sem o fundo liso e sem a sobra
+  // transparente, quando a arte veio num fundo liso).
   async function resultado(j) {
     const c = await canvasDeBase64(j.imagem, j.mime);
-    if (!j.fundoLiso) return c;
-    return FerramentasImagem.tirarFundo(c, { tol: 16, suave: 10, contiguo: true, cor: null });
+    if (!j.fundoLiso) return { canvas: c };
+    const lisa = bordaLisa(c);
+    const sem = await FerramentasImagem.tirarFundo(c, { tol: 16, suave: 10, contiguo: true, cor: null });
+    const l = FerramentasImagem.limitesVisiveis(sem);
+    let out = sem;
+    if (l.w > 4 && l.h > 4 && (l.w < sem.width - 2 || l.h < sem.height - 2)) {
+      const m = 4;
+      const x0 = Math.max(0, l.x - m), y0 = Math.max(0, l.y - m);
+      const w = Math.min(sem.width - x0, l.w + 2 * m), h = Math.min(sem.height - y0, l.h + 2 * m);
+      out = document.createElement("canvas");
+      out.width = w; out.height = h;
+      out.getContext("2d").drawImage(sem, x0, y0, w, h, 0, 0, w, h);
+    }
+    return { canvas: out, transparente: true, aviso: lisa < 0.6 ? "A IA não deixou o fundo liso: pode ter sobrado fundo. Use Refazer ou o Tirar fundo do editor." : "" };
   }
+
+  // Proporção aceita pelo Gemini mais perto de largura ÷ altura.
+  const PROPORCOES = [["1:1", 1], ["2:3", 2 / 3], ["3:2", 1.5], ["3:4", 0.75], ["4:3", 4 / 3], ["4:5", 0.8], ["5:4", 1.25], ["9:16", 9 / 16], ["16:9", 16 / 9], ["21:9", 21 / 9]];
+  const proporcaoPerto = (r) => PROPORCOES.reduce((a, b) => (Math.abs(Math.log(b[1] / r)) < Math.abs(Math.log(a[1] / r)) ? b : a))[0];
 
   const blobDe = (c) => new Promise((ok, falha) => c.toBlob((b) => (b ? ok(b) : falha(new Error("Imagem grande demais."))), "image/png"));
   async function arquivoDe(c, nome) {
@@ -109,8 +145,20 @@ const IAImagem = (function () {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    // Cópia maior (até 3200 px) só para os recortes que vão para a IA.
+    const kg = Math.min(1, 3200 / Math.max(bw, bh));
+    let grande = c;
+    if (kg > k) {
+      grande = document.createElement("canvas");
+      grande.width = Math.round(bw * kg); grande.height = Math.round(bh * kg);
+      const g = grande.getContext("2d");
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, grande.width, grande.height);
+      g.imageSmoothingQuality = "high";
+      g.drawImage(bmp, 0, 0, grande.width, grande.height);
+    }
     if (bmp.close) bmp.close();
-    return { canvas: c, b64: c.toDataURL("image/jpeg", 0.9).split(",")[1] };
+    return { canvas: c, grande, b64: c.toDataURL("image/jpeg", 0.9).split(",")[1] };
   }
 
   // Saldo de créditos de IA da empresa (creditosIa/{org}); sem documento,
@@ -145,19 +193,24 @@ const IAImagem = (function () {
   }
 
   // Cartão de um resultado: prévia + Pôr na peça / Biblioteca / Baixar.
-  function cartao(nome, canvas, usar) {
+  // `extra`: { refazer() — botão Refazer; aviso — texto de alerta no cartão }.
+  function cartao(nome, canvas, usar, extra) {
+    const x = extra || {};
     const div = document.createElement("div");
     div.className = "ia-cartao";
     const img = document.createElement("img");
     img.src = canvas.toDataURL("image/png");
     img.alt = nome;
     div.innerHTML = `<div class="ia-cartao-img"></div><span class="ia-cartao-nome">${esc(nome)}</span>
-      <span class="ia-cartao-meta">${canvas.width} × ${canvas.height} px</span>
+      <span class="ia-cartao-meta">${canvas.width} × ${canvas.height} px · PNG${x.transparente ? " sem fundo" : ""}</span>
+      ${x.aviso ? `<span class="ia-cartao-aviso">${esc(x.aviso)}</span>` : ""}
       <div class="ia-cartao-botoes">
         ${usar ? `<button type="button" class="botao-acento" data-usar>${icone("plus")} Pôr na peça</button>` : ""}
-        <button type="button" class="secundario" data-baixar title="Baixar PNG">${icone("download")}</button></div>`;
+        <button type="button" class="secundario" data-baixar title="Baixar este elemento em PNG">${icone("download")} Baixar</button>
+        ${x.refazer ? `<button type="button" class="secundario" data-refazer title="Pedir de novo à IA (gasta 1 crédito)">${icone("rotate-ccw")}</button>` : ""}</div>`;
     div.querySelector(".ia-cartao-img").appendChild(img);
     div.querySelector("[data-baixar]").onclick = async () => baixar(await arquivoDe(canvas, nome));
+    if (x.refazer) div.querySelector("[data-refazer]").onclick = x.refazer;
     const bt = div.querySelector("[data-usar]");
     if (bt) bt.onclick = async () => { bt.disabled = true; try { await usar(await arquivoDe(canvas, nome)); } finally { bt.disabled = false; } };
     return div;
@@ -201,10 +254,10 @@ const IAImagem = (function () {
       try {
         const r = await chamar({ acao: "gerar", prompt, estilo: op.estilo, formato: op.formato, semFundo: $("[data-sem-fundo]").checked });
         if (typeof r.saldo === "number") mostrarSaldo(saldo, r.saldo);
-        const c = await resultado(r);
+        const res = await resultado(r);
         const vazio = lista.querySelector(".ia-vazio");
         if (vazio) vazio.remove();
-        lista.prepend(cartao(prompt.slice(0, 40), c, usar ? async (f) => { j.fechar(); await usar(f); } : null));
+        lista.prepend(cartao(prompt.slice(0, 40), res.canvas, usar ? async (f) => { j.fechar(); await usar(f); } : null, { aviso: res.aviso, transparente: res.transparente }));
         msg.textContent = "";
       } catch (e) {
         console.error(e);
@@ -237,7 +290,7 @@ const IAImagem = (function () {
           <div class="ia-elementos"></div>
           <button type="button" class="botao-acento oculto" data-extrair>${icone("sparkles")} Extrair os marcados</button>
           <button type="button" class="botao-acento oculto" data-aplicar-moldes title="Põe cada elemento extraído na peça dele, na posição da foto">${icone("shirt")} Aplicar nos moldes</button>
-          <button type="button" class="secundario oculto" data-zip>${icone("download")} Baixar todos (ZIP)</button>
+          <button type="button" class="secundario oculto" data-zip>${icone("download")} Baixar os extraídos (ZIP)</button>
           <p class="ia-msg" aria-live="polite"></p>
           <p class="ia-saldo"></p>
           <p class="pix-ajuda">Ver os elementos não conta no limite; cada elemento extraído conta uma imagem. A IA recria o desenho a partir da foto: confira os detalhes antes de imprimir. ${AVISO_RESOLUCAO}</p>
@@ -249,9 +302,11 @@ const IAImagem = (function () {
     const btAnalisar = $("[data-analisar]"), btExtrair = $("[data-extrair]"), btZip = $("[data-zip]"), btAplicar = $("[data-aplicar-moldes]");
 
     // Pedaço da foto onde a IA viu o elemento (prévia grátis, antes de extrair).
-    const recorteDe = (e, lado) => {
-      const c0 = foto.canvas;
-      const cx = e.caixa || [0, 0, 1000, 1000];
+    // `caixaUsada`: outra caixa (o lado inteiro, para um fundo); `fonte`: a
+    // foto grande (para a IA) ou a pequena (prévia).
+    const recorteDe = (e, lado, caixaUsada, grande) => {
+      const c0 = grande && foto.grande ? foto.grande : foto.canvas;
+      const cx = caixaUsada || e.caixa || [0, 0, 1000, 1000];
       const folga = 0.04;
       let y0 = cx[0] / 1000, x0 = cx[1] / 1000, y1 = cx[2] / 1000, x1 = cx[3] / 1000;
       const fy = (y1 - y0) * folga, fx = (x1 - x0) * folga;
@@ -308,7 +363,10 @@ const IAImagem = (function () {
       elementos.forEach((e, i) => {
         let d;
         if (extraidos[i]) {
-          d = cartao(extraidos[i].nome, extraidos[i].canvas, usar);
+          d = cartao(extraidos[i].nome, extraidos[i].canvas, usar, {
+            aviso: extraidos[i].aviso, transparente: extraidos[i].transparente,
+            refazer: () => { if (extraindo) return; if (confirm(`Pedir "${e.nome}" de novo à IA? Gasta 1 crédito.`)) { delete extraidos[i]; extrairLista([i]); } }
+          });
           d.querySelector(".ia-cartao-nome").insertAdjacentHTML("afterbegin", `<b class="ia-num">${i + 1}</b> `);
         } else {
           d = document.createElement("div");
@@ -444,13 +502,19 @@ const IAImagem = (function () {
         const cartaoAtual = lista.querySelector(`.ia-previa[data-p="${i}"]`);
         if (cartaoAtual) cartaoAtual.classList.add("extraindo");
         try {
-          const rec = e.caixa ? recorteDe(e, 1024).toDataURL("image/jpeg", 0.9).split(",")[1] : undefined;
-          const r = await chamar({ acao: "extrair", imagem: foto.b64, recorte: rec, elemento: { nome: e.nome, tipo: e.tipo, descricao: e.descricao, caixa: e.caixa } });
+          // Fundo: o lado inteiro da camiseta; outro elemento: a caixa dele.
+          const ehFundo = e.tipo === "fundo";
+          const area = (ehFundo && lados[e.peca]) || e.caixa;
+          const recC = area ? recorteDe(e, 1536, area, true) : null;
+          const rec = recC ? recC.toDataURL("image/jpeg", 0.92).split(",")[1] : undefined;
+          const formato = recC ? proporcaoPerto(recC.width / recC.height) : undefined;
+          const outros = ehFundo ? elementos.filter((o) => o !== e && o.tipo !== "fundo" && (!e.peca || o.peca === e.peca)).map((o) => o.nome) : undefined;
+          const r = await chamar({ acao: "extrair", imagem: foto.b64, recorte: rec, formato, outros, elemento: { nome: e.nome, tipo: e.tipo, descricao: e.descricao, caixa: area } });
           if (typeof r.saldo === "number") mostrarSaldo(saldo, r.saldo);
-          const c = await resultado(r);
+          const res = await resultado(r);
           const nome = (foto.nome ? foto.nome + " - " : "") + e.nome;
-          prontos.push({ nome, canvas: c });
-          extraidos[i] = { nome, canvas: c };
+          prontos.push({ nome, canvas: res.canvas });
+          extraidos[i] = { nome, canvas: res.canvas, aviso: res.aviso, transparente: res.transparente };
           desenharPrevias();
           atualizarBotaoAplicar();
           btZip.classList.remove("oculto");
@@ -504,13 +568,14 @@ const IAImagem = (function () {
     };
 
     btZip.onclick = async () => {
-      if (!prontos.length) return;
+      const lista2 = Object.keys(extraidos).map((k) => extraidos[k]);
+      if (!lista2.length) return;
       btZip.disabled = true;
       try {
         const JSZip = await carregarLib("JSZip");
         const zip = new JSZip();
         const usados = {};
-        for (const p of prontos) {
+        for (const p of lista2) {
           let n = slug(p.nome);
           usados[n] = (usados[n] || 0) + 1;
           if (usados[n] > 1) n += "-" + usados[n];
