@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261201b";
+const VERSAO_MOCKUP3D = "20261201c";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -5115,7 +5115,7 @@ function areaDaImagemNaCaixa(el, c) {
 function htmlFerramentasImagem(el, c) {
   const a = el.arquivo || {};
   if (a.formato === "eps") {
-    return `<p class="pix-ajuda">${icone("pen-tool")} Esta imagem já é vetorial (EPS). Recortar, meio-tom e ampliar valem para PNG e TIFF.</p>`;
+    return `<p class="pix-ajuda">${icone("pen-tool")} Esta imagem já é vetorial (EPS). Recortar, tirar fundo, meio-tom e ampliar valem para PNG e TIFF.</p>`;
   }
   if (!a.partes && !a.previaUrl) return "";
   const area = areaDaImagemNaCaixa(el, c);

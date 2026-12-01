@@ -1,7 +1,7 @@
 // ============================================================
 // FERRAMENTAS DE IMAGEM DO EDITOR (tudo no navegador)
 // ============================================================
-// Recortar, meio-tom, vetorizar e ampliar uma imagem própria (PNG/TIFF) de
+// Recortar, tirar o fundo, meio-tom, vetorizar e ampliar uma imagem própria (PNG/TIFF) de
 // um elemento. Cada uma abre uma janela com a prévia ao vivo; ao aplicar,
 // o resultado vira um arquivo novo no Drive (PNG, ou EPS no vetorizar) e o
 // elemento passa a usá-lo. O arquivo de antes fica guardado em
@@ -285,6 +285,106 @@ const FerramentasImagem = (function () {
     return a;
   }
 
+  // ---------------- Tirar o fundo ----------------
+  // Apaga a cor de fundo: a cor média das bordas (ou a que for clicada).
+  // `o.tol` (1..60, % da maior diferença de cor), `o.suave` (0..40, faixa de
+  // transição: a borda fica meio transparente e perde o tom do fundo),
+  // `o.contiguo`: só o fundo ligado às bordas (ou ao ponto clicado) sai; as
+  // áreas da mesma cor dentro do desenho ficam. `o.cor`: [r, g, b] ou null.
+  function corDasBordas(src) {
+    const ctx = src.getContext("2d", { willReadFrequently: true });
+    const { width: w, height: h } = src;
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const contagem = new Map();
+    const somar = (x, y) => {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] < 128) return;
+      const k = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4);
+      const c = contagem.get(k) || [0, 0, 0, 0];
+      c[0]++; c[1] += d[i]; c[2] += d[i + 1]; c[3] += d[i + 2];
+      contagem.set(k, c);
+    };
+    for (let x = 0; x < w; x++) { somar(x, 0); somar(x, h - 1); }
+    for (let y = 1; y < h - 1; y++) { somar(0, y); somar(w - 1, y); }
+    let melhor = null;
+    contagem.forEach((c) => { if (!melhor || c[0] > melhor[0]) melhor = c; });
+    if (!melhor) return null; // bordas já transparentes
+    return [melhor[1] / melhor[0], melhor[2] / melhor[0], melhor[3] / melhor[0]].map(Math.round);
+  }
+
+  async function tirarFundo(src, o, progresso) {
+    const { width: w, height: h } = src;
+    const out = novoCanvas(w, h);
+    const octx = out.getContext("2d", { willReadFrequently: true });
+    octx.drawImage(src, 0, 0);
+    const cor = o.cor || corDasBordas(src);
+    if (!cor) return out;
+    const img = octx.getImageData(0, 0, w, h);
+    const d = img.data;
+    const n = w * h;
+    const lim = (Math.max(1, o.tol) / 100) * 441.7;
+    const faixa = Math.max(0.5, (o.suave / 100) * 441.7);
+    // Alfa pela diferença de cor: 0 = fundo, 255 = desenho.
+    const alfa = new Uint8Array(n);
+    const [br, bg, bb] = cor;
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      const dr = d[p] - br, dg = d[p + 1] - bg, db = d[p + 2] - bb;
+      const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+      alfa[i] = dist <= lim ? 0 : dist >= lim + faixa ? 255 : Math.round(((dist - lim) / faixa) * 255);
+      if (progresso && (i & 0xfffff) === 0) { progresso(0.4 * i / n); await pausa(); }
+    }
+    // Contíguo: só o que se liga às bordas (ou ao ponto clicado) por pixels
+    // de fundo (alfa < 255). Preenchimento por linhas (pilha pequena).
+    let dentro = null;
+    if (o.contiguo) {
+      dentro = new Uint8Array(n);
+      const pilha = [];
+      const semente = (x, y) => { if (alfa[y * w + x] < 255) pilha.push(x, y); };
+      for (let x = 0; x < w; x++) { semente(x, 0); semente(x, h - 1); }
+      for (let y = 0; y < h; y++) { semente(0, y); semente(w - 1, y); }
+      if (o.ponto) semente(Math.min(w - 1, Math.floor(o.ponto[0] * w)), Math.min(h - 1, Math.floor(o.ponto[1] * h)));
+      const passa = (i) => !dentro[i] && alfa[i] < 255;
+      let voltas = 0;
+      while (pilha.length) {
+        const y = pilha.pop(), x = pilha.pop();
+        const base = y * w;
+        if (!passa(base + x)) continue;
+        let xa = x, xb = x;
+        while (xa > 0 && passa(base + xa - 1)) xa--;
+        while (xb < w - 1 && passa(base + xb + 1)) xb++;
+        for (let xx = xa; xx <= xb; xx++) dentro[base + xx] = 1;
+        for (const yy of [y - 1, y + 1]) {
+          if (yy < 0 || yy >= h) continue;
+          const b2 = yy * w;
+          let antes = false;
+          for (let xx = xa; xx <= xb; xx++) {
+            const ok = passa(b2 + xx);
+            if (ok && !antes) pilha.push(xx, yy);
+            antes = ok;
+          }
+        }
+        if (progresso && (++voltas & 0x3fff) === 0) { progresso(0.4 + 0.3 * Math.min(1, voltas / h)); await pausa(); }
+      }
+    }
+    // Aplica: o alfa novo multiplica o de antes; na borda meio transparente
+    // tira o tom do fundo da cor (sem franja da cor do fundo).
+    for (let i = 0; i < n; i++) {
+      let a = alfa[i];
+      if (a === 255 || (dentro && !dentro[i])) continue;
+      const p = i * 4;
+      if (a === 0) { d[p + 3] = 0; continue; }
+      const f = a / 255;
+      d[p] = Math.max(0, Math.min(255, (d[p] - (1 - f) * br) / f));
+      d[p + 1] = Math.max(0, Math.min(255, (d[p + 1] - (1 - f) * bg) / f));
+      d[p + 2] = Math.max(0, Math.min(255, (d[p + 2] - (1 - f) * bb) / f));
+      d[p + 3] = Math.round((d[p + 3] * a) / 255);
+      if (progresso && (i & 0xfffff) === 0) { progresso(0.7 + 0.3 * i / n); await pausa(); }
+    }
+    octx.putImageData(img, 0, 0);
+    return out;
+  }
+
   // ---------------- Vetorizar ----------------
   // Cores reduzidas e contornos em curvas (ImageTracer). `o.cores` (2..16),
   // `o.detalhe` ("baixo" | "medio" | "alto"), `o.semBranco`: tira o fundo branco.
@@ -433,8 +533,8 @@ const FerramentasImagem = (function () {
   }
 
   // ---------------- Janela ----------------
-  const TITULOS = { recortar: "Recortar", meioTom: "Meio-tom", vetorizar: "Vetorizar", ampliar: "Ampliar" };
-  const ICONES = { recortar: "crop", meioTom: "meio-tom", vetorizar: "pen-tool", ampliar: "scaling" };
+  const TITULOS = { recortar: "Recortar", semFundo: "Tirar fundo", meioTom: "Meio-tom", vetorizar: "Vetorizar", ampliar: "Ampliar" };
+  const ICONES = { recortar: "crop", semFundo: "eraser", meioTom: "meio-tom", vetorizar: "pen-tool", ampliar: "scaling" };
 
   function esc(t) {
     return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -503,7 +603,7 @@ const FerramentasImagem = (function () {
         const pxPorMm = src.width / wMm;
         const dpiDe = (px) => Math.round((px / wMm) * 25.4);
         const aplicar = $("[data-aplicar]");
-        const fazer = { recortar: montarRecortar, meioTom: montarMeioTom, vetorizar: montarVetorizar, ampliar: montarAmpliar }[qual];
+        const fazer = { recortar: montarRecortar, semFundo: montarSemFundo, meioTom: montarMeioTom, vetorizar: montarVetorizar, ampliar: montarAmpliar }[qual];
         fazer({ src, previa, kPrev, wMm, pxPorMm, dpiDe, ajustes, info, msg, tela, quadro, mostrar, aplicar, fechar, nome: ctxEl.nome || "imagem" });
       })();
     });
@@ -640,6 +740,64 @@ const FerramentasImagem = (function () {
         file: new File([blob], nomeCom(o.nome, "recorte", "png"), { type: "image/png" }),
         recorte: { x: rr.x / src.width, y: rr.y / src.height, w: rr.w / src.width, h: rr.h / src.height }
       };
+    });
+  }
+
+  // -------- Tirar fundo: a cor das bordas, ou clique na cor --------
+  function montarSemFundo(o) {
+    const auto = corDasBordas(o.previa);
+    const hex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+    const op = { tol: 12, suave: 8, contiguo: true, cor: null, ponto: null };
+    o.ajustes.innerHTML = `
+      <div class="ferr-campo">Cor do fundo
+        <div class="ferr-linha"><span data-cor-txt></span><input type="color" data-cor value="${auto ? hex(auto) : "#ffffff"}" title="Escolher a cor" /></div>
+        <button type="button" class="secundario" data-auto>${icone("rotate-ccw")} Cor das bordas</button></div>
+      <label class="ferr-campo">Tolerância <small data-v="tol"></small>
+        <input type="range" min="1" max="60" step="1" data-o="tol" value="${op.tol}" /></label>
+      <label class="ferr-campo">Borda suave <small data-v="suave"></small>
+        <input type="range" min="0" max="40" step="1" data-o="suave" value="${op.suave}" /></label>
+      <label class="interruptor"><input type="checkbox" data-o="contiguo" checked /> <span>Só o fundo ligado às bordas (a mesma cor dentro do desenho fica)</span></label>
+      <p class="pix-ajuda">Clique na imagem para escolher a cor que sai. Funciona melhor em artes com fundo liso (branco, preto ou uma cor). A borda suave tira a franja da cor do fundo.</p>`;
+    const corTxt = o.ajustes.querySelector("[data-cor-txt]");
+    const inpCor = o.ajustes.querySelector("[data-cor]");
+    let vez = 0;
+    const atualizar = async () => {
+      const minha = ++vez;
+      o.ajustes.querySelector('[data-v="tol"]').textContent = op.tol + "%";
+      o.ajustes.querySelector('[data-v="suave"]').textContent = op.suave + "%";
+      const c = op.cor || auto;
+      corTxt.textContent = op.cor ? "Escolhida: " + hex(op.cor) : auto ? "Das bordas: " + hex(auto) : "As bordas já são transparentes";
+      if (c) inpCor.value = hex(c);
+      const r = await tirarFundo(o.previa, op);
+      if (minha === vez) o.mostrar(r);
+    };
+    ligarAjustes(o.ajustes, op, atualizar);
+    inpCor.addEventListener("input", () => {
+      const v = inpCor.value;
+      op.cor = [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
+      op.ponto = null;
+      atualizar();
+    });
+    o.ajustes.querySelector("[data-auto]").onclick = () => { op.cor = null; op.ponto = null; atualizar(); };
+    o.tela.style.cursor = "crosshair";
+    o.tela.addEventListener("click", (ev) => {
+      const r = o.tela.getBoundingClientRect();
+      const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+      const x = Math.min(o.previa.width - 1, Math.max(0, Math.floor(fx * o.previa.width)));
+      const y = Math.min(o.previa.height - 1, Math.max(0, Math.floor(fy * o.previa.height)));
+      const p = o.previa.getContext("2d", { willReadFrequently: true }).getImageData(x, y, 1, 1).data;
+      if (p[3] < 128) return;
+      op.cor = [p[0], p[1], p[2]];
+      op.ponto = [fx, fy];
+      atualizar();
+    });
+    o.info.textContent = `Resultado: PNG com fundo transparente · ${o.src.width} × ${o.src.height} px`;
+    atualizar();
+    botaoAplicar(o, async (andamento) => {
+      const c = await tirarFundo(o.src, op, (f) => andamento(`Tirando o fundo ${Math.round(f * 100)}%…`));
+      andamento("Gravando o PNG…");
+      const blob = await pngComDpi(await canvasParaBlob(c), o.dpiDe(c.width));
+      return { file: new File([blob], nomeCom(o.nome, "sem-fundo", "png"), { type: "image/png" }) };
     });
   }
 
@@ -798,5 +956,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, meioTom, ampliar, tracar, epsDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, tracar, epsDoTracado, limitesVisiveis };
 })();
