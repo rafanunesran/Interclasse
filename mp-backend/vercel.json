@@ -1,5 +1,5 @@
 {
   "functions": {
-    "api/ia-imagem.js": { "maxDuration": 180 }
+    "api/ia-imagem.js": { "maxDuration": 60 }
   }
 }
