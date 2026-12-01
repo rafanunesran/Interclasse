@@ -335,6 +335,15 @@ const IAImagem = (function () {
       });
     };
 
+    // "Aplicar nos moldes" aparece logo depois da análise: se faltar extrair
+    // algum marcado, extrai antes de aplicar.
+    const faltaExtrair = () => elementos.map((e, i) => (e.marcado && !extraidos[i] ? i : -1)).filter((i) => i >= 0);
+    const atualizarBotaoAplicar = () => {
+      if (!btAplicar) return;
+      const n = faltaExtrair().length;
+      btAplicar.innerHTML = `${icone("shirt")} ${n ? `Extrair ${n} e aplicar nos moldes` : "Aplicar nos moldes"}`;
+    };
+
     const desenharElementos = () => {
       caixaEl.innerHTML = elementos.length ? elementos.map((e, i) => `
         <div class="ia-elemento" data-linha="${i}">
@@ -343,7 +352,7 @@ const IAImagem = (function () {
           <input type="text" data-nome="${i}" value="${esc(e.nome)}" maxlength="60" />
           <select data-tipo="${i}">${Object.keys(TIPOS).map((k) => `<option value="${k}"${k === e.tipo ? " selected" : ""}>${TIPOS[k]}</option>`).join("")}</select>
         </div>`).join("") : "";
-      caixaEl.querySelectorAll("[data-i]").forEach((c) => (c.onchange = () => { elementos[c.dataset.i].marcado = c.checked; desenharPrevias(); }));
+      caixaEl.querySelectorAll("[data-i]").forEach((c) => (c.onchange = () => { elementos[c.dataset.i].marcado = c.checked; atualizarBotaoAplicar(); desenharPrevias(); }));
       caixaEl.querySelectorAll("[data-nome]").forEach((c) => (c.oninput = () => {
         elementos[c.dataset.nome].nome = c.value;
         const n = lista.querySelector(`.ia-previa[data-p="${c.dataset.nome}"] .ia-cartao-nome`);
@@ -355,6 +364,8 @@ const IAImagem = (function () {
         l.onmouseleave = () => realcar(l.dataset.linha, false);
       });
       btExtrair.classList.toggle("oculto", !elementos.length);
+      if (aplicar) btAplicar.classList.toggle("oculto", !elementos.length);
+      atualizarBotaoAplicar();
       desenharPrevias();
     };
 
@@ -425,6 +436,7 @@ const IAImagem = (function () {
       extraindo = true;
       btExtrair.disabled = true;
       btAnalisar.disabled = true;
+      if (btAplicar) btAplicar.disabled = true;
       let falhas = 0;
       for (let n = 0; n < fila.length; n++) {
         const i = fila[n], e = elementos[i];
@@ -440,8 +452,8 @@ const IAImagem = (function () {
           prontos.push({ nome, canvas: c });
           extraidos[i] = { nome, canvas: c };
           desenharPrevias();
+          atualizarBotaoAplicar();
           btZip.classList.remove("oculto");
-          if (aplicar) btAplicar.classList.remove("oculto");
         } catch (err) {
           console.error(err);
           falhas++;
@@ -452,6 +464,7 @@ const IAImagem = (function () {
       }
       if (!falhas) msg.textContent = aplicar ? "Pronto. Confira a peça de cada um e toque em Aplicar nos moldes (ou ponha um por um)." : "Pronto. Use Pôr na peça em cada um, ou baixe todos.";
       extraindo = false;
+      if (btAplicar) btAplicar.disabled = false;
       btExtrair.disabled = false;
       btAnalisar.disabled = false;
     };
@@ -466,6 +479,12 @@ const IAImagem = (function () {
       return { x: lim((c[1] - l[1]) / lw), y: lim((c[0] - l[0]) / lh), w: Math.min(1.4, (c[3] - c[1]) / lw), h: Math.min(1.4, (c[2] - c[0]) / lh) };
     };
     btAplicar.onclick = async () => {
+      const falta = faltaExtrair();
+      if (falta.length) {
+        if (!confirm(`Extrair ${falta.length} elemento(s) marcados (gasta ${falta.length} crédito(s)) e depois aplicar nos moldes?`)) return;
+        await extrairLista(falta);
+        if (faltaExtrair().length) return; // algum falhou: a mensagem já diz qual
+      }
       const itens = [];
       const semPeca = [];
       for (const i of Object.keys(extraidos)) {
