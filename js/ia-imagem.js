@@ -315,9 +315,10 @@ const IAImagem = (function () {
           d.className = "ia-cartao ia-previa" + (e.marcado ? "" : " desmarcada");
           d.innerHTML = `<div class="ia-cartao-img" title="${e.marcado ? "Marcado para extrair (toque para desmarcar)" : "Toque para marcar"}"></div>
             <span class="ia-cartao-nome"><b class="ia-num">${i + 1}</b> ${esc(e.nome)}</span>
-            <span class="ia-cartao-meta">${esc(TIPOS[e.tipo] || "Outro")} · ${e.caixa ? "trecho da foto" : "sem posição na foto"}</span>
+            <span class="ia-cartao-meta">${esc(TIPOS[e.tipo] || "Outro")} · ${e.caixa ? "só a posição na foto — ainda não extraído" : "sem posição na foto"}</span>
             <div class="ia-cartao-botoes"><button type="button" class="secundario" data-um>${icone("sparkles")} Extrair este</button></div>`;
           d.querySelector(".ia-cartao-img").appendChild(recorteDe(e));
+          d.querySelector(".ia-cartao-img").insertAdjacentHTML("beforeend", '<span class="ia-selo-foto">Foto original</span>');
           d.querySelector(".ia-cartao-img").onclick = () => { e.marcado = !e.marcado; desenharElementos(); };
           d.querySelector("[data-um]").onclick = () => extrairLista([i]);
         }

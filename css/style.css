@@ -3527,6 +3527,8 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .ia-previa .ia-cartao-img canvas { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ia-previa.desmarcada { opacity: 0.45; }
 .ia-janela .ferr-img-ajustes > * { flex-shrink: 0; }
+.ia-previa .ia-cartao-img { position: relative; }
+.ia-selo-foto { position: absolute; left: 6px; top: 6px; line-height: 1; padding: 4px 7px; border-radius: 6px; background: rgba(17, 18, 22, 0.85); color: #fdba74; font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
 .ia-peca { margin: 0; padding: 4px 6px; font-size: 0.78rem; }
 .ia-cartao.ativa { border-color: var(--acento, #ff5b22); }
 .ia-previa.extraindo { opacity: 0.6; pointer-events: none; }
