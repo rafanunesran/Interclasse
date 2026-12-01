@@ -2,7 +2,7 @@
 // Corpo: { org?, acao, ... }
 //   acao "gerar":    { prompt, estilo, formato: quadrado|retrato|paisagem, semFundo }
 //   acao "analisar": { imagem: JPEG em base64 } → { peca, elementos: [{ nome, tipo, descricao }] }
-//   acao "extrair":  { imagem, elemento: { nome, tipo, descricao }, formato? }
+//   acao "extrair":  { imagem, recorte?, elemento: { nome, tipo, descricao, caixa? }, formato? }
 // "gerar" e "extrair" devolvem { imagem: base64, mime, fundoLiso } — com
 // fundoLiso, a arte vem num fundo magenta liso que o site tira. Cada imagem conta no uso do
 // dia da empresa (usoIa), com teto em IA_LIMITE_DIARIO (padrão 100).
@@ -75,8 +75,9 @@ module.exports = async (req, res) => {
       } else if (acao === "analisar") {
         resposta = await ia.analisar({ imagem });
       } else {
-        const elemento = { nome: String(el.nome), tipo: String(el.tipo || "outro"), descricao: String(el.descricao || "") };
-        const r = await ia.extrair({ imagem, elemento, formato: corpo.formato });
+        const elemento = { nome: String(el.nome), tipo: String(el.tipo || "outro"), descricao: String(el.descricao || ""), caixa: ia.caixaValida(el.caixa) };
+        const recorte = typeof corpo.recorte === "string" ? corpo.recorte.replace(/^data:[^,]+,/, "") : "";
+        const r = await ia.extrair({ imagem, recorte, elemento, formato: corpo.formato });
         resposta = { imagem: r.b64, mime: r.mime, fundoLiso: elemento.tipo !== "fundo" };
       }
     } catch (e) {

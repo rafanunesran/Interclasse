@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261201i";
+const VERSAO_MOCKUP3D = "20261201j";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -5207,6 +5207,57 @@ function proporcaoDoArquivo(a) {
   return a && a.larguraPx ? a.alturaPx / a.larguraPx : 1;
 }
 
+// Extrator de IA → "Aplicar nos moldes": envia cada PNG e põe na peça dele
+// (frente, costas, mangas, gola), na posição que tinha na foto (`rel`:
+// frações do lado da camiseta), no tamanho base. Fundos cobrem a peça toda
+// (esticados) e vão para baixo dos outros elementos. Vale o nível aberto
+// (geral, cliente, time ou versão), como o "+ Imagem".
+async function aplicarElementosNosMoldes(itens) {
+  const tamBase = moldesConfig.tamanhoBase;
+  const semMolde = [];
+  const feitos = [];
+  const pecaAntes = layoutPeca;
+  try {
+    for (let n = 0; n < itens.length; n++) {
+      const it = itens[n];
+      const mb = (moldesConfig.pecas[it.peca] || {})[tamBase];
+      if (!mb || !mb.bbox) { semMolde.push(it.nome); continue; }
+      const b = EPS.tamanhoMmDoBbox(mb.bbox);
+      estadoSalvarLayout(`IA: enviando ${n + 1} de ${itens.length} (${it.nome})…`);
+      const arquivo = await escolherImagemDeElemento(() => {}, it.file);
+      if (!arquivo) continue;
+      const prop = proporcaoDoArquivo(arquivo);
+      let caixa;
+      if (it.fundo) {
+        caixa = { x: 0, y: 0, w: b.w, h: b.h };
+      } else {
+        const r = it.rel || { x: 0.3, y: 0.25, w: 0.4, h: 0.4 };
+        // Largura da foto; altura pela proporção do PNG, com o mesmo centro.
+        let w = r.w * b.w, h = w * prop;
+        if (r.h * b.h > 0 && h > r.h * b.h * 1.3) { h = r.h * b.h; w = h / prop; }
+        const cx = (r.x + r.w / 2) * b.w, cy = (r.y + r.h / 2) * b.h;
+        caixa = { x: cx - w / 2, y: cy - h / 2, w, h };
+      }
+      ["x", "y", "w", "h"].forEach((k) => (caixa[k] = arred1(caixa[k])));
+      const el = { id: novoIdLayout("e"), tipo: "imagem", caixa, arquivo, ...(it.fundo ? { livre: true } : {}) };
+      const por = (lista) => (it.fundo ? lista.unshift(el) : lista.push(el));
+      if (layoutModo) {
+        layoutPeca = it.peca;
+        await mudarExtrasTime(por);
+      } else {
+        por(elementosDaPeca(it.peca));
+        salvarLayout(true);
+      }
+      feitos.push(it.nome);
+    }
+  } finally {
+    layoutPeca = pecaAntes;
+  }
+  desenharEditorLayout();
+  estadoSalvarLayout(feitos.length ? `IA: ${feitos.length} elemento(s) aplicados nos moldes — confira e ajuste` : "");
+  if (semMolde.length) alert(`Sem molde no tamanho base para: ${semMolde.join(", ")}. Envie os moldes na aba Tamanhos ou ponha esses à mão.`);
+}
+
 // "+ Imagem": envia o arquivo e põe a caixa no meio da peça, na proporção
 // dele — no nível aberto (geral, cliente, time ou versão).
 async function adicionarImagemLayout(arquivoDado, ponto) {
@@ -5244,7 +5295,7 @@ async function adicionarElementoLayout(tipo) {
   if (tipo === "ia-gerar" || tipo === "ia-extrair") {
     if (!exigirDriveProducao()) return;
     const usar = (file) => adicionarImagemLayout(file);
-    if (tipo === "ia-gerar") IAImagem.abrirGerador(usar); else IAImagem.abrirExtrator(usar);
+    if (tipo === "ia-gerar") IAImagem.abrirGerador(usar); else IAImagem.abrirExtrator(usar, aplicarElementosNosMoldes);
     return;
   }
   if (tipo === "biblioteca") {

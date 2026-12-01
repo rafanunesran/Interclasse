@@ -216,10 +216,17 @@ const IAImagem = (function () {
   }
 
   // ---------------- Extrair ----------------
-  function abrirExtrator(usar) {
+  const PECAS = { frente: "Frente", costas: "Costas", mangaEsq: "Manga esq.", mangaDir: "Manga dir.", gola: "Gola" };
+
+  // `usar(file)`: põe um PNG na peça aberta. `aplicar(itens)`: põe vários nas
+  // peças certas, já posicionados — itens [{ file, peca, rel: {x, y, w, h}
+  // (frações do lado da camiseta na foto), fundo }].
+  function abrirExtrator(usar, aplicar) {
     let foto = null;       // { canvas, b64, nome }
-    let elementos = [];    // [{ nome, tipo, descricao, marcado }]
+    let elementos = [];    // [{ nome, tipo, descricao, caixa, peca, marcado }]
+    let lados = {};        // peça → caixa do lado da camiseta na foto
     const prontos = [];    // [{ nome, canvas }]
+    const extraidos = {};  // índice do elemento → { nome, canvas }
     const j = janela("Extrair artes de uma foto (IA)", "scan", `
       <div class="ferr-img-corpo">
         <div class="ia-resultados"><p class="ia-vazio">Escolha a foto de uma peça pronta (camiseta, uniforme, caneca…) — ou solte/cole a foto aqui. A IA lista os elementos da arte e recria cada um que você marcar como arquivo separado.</p></div>
@@ -229,6 +236,7 @@ const IAImagem = (function () {
           <button type="button" class="botao-acento oculto" data-analisar>${icone("scan")} Ver os elementos</button>
           <div class="ia-elementos"></div>
           <button type="button" class="botao-acento oculto" data-extrair>${icone("sparkles")} Extrair os marcados</button>
+          <button type="button" class="botao-acento oculto" data-aplicar-moldes title="Põe cada elemento extraído na peça dele, na posição da foto">${icone("shirt")} Aplicar nos moldes</button>
           <button type="button" class="secundario oculto" data-zip>${icone("download")} Baixar todos (ZIP)</button>
           <p class="ia-msg" aria-live="polite"></p>
           <p class="ia-saldo"></p>
@@ -238,19 +246,115 @@ const IAImagem = (function () {
     const $ = (s) => j.el.querySelector(s);
     const msg = $(".ia-msg"), lista = $(".ia-resultados"), caixaEl = $(".ia-elementos"), saldo = $(".ia-saldo");
     mostrarSaldo(saldo);
-    const btAnalisar = $("[data-analisar]"), btExtrair = $("[data-extrair]"), btZip = $("[data-zip]");
+    const btAnalisar = $("[data-analisar]"), btExtrair = $("[data-extrair]"), btZip = $("[data-zip]"), btAplicar = $("[data-aplicar-moldes]");
+
+    // Pedaço da foto onde a IA viu o elemento (prévia grátis, antes de extrair).
+    const recorteDe = (e, lado) => {
+      const c0 = foto.canvas;
+      const cx = e.caixa || [0, 0, 1000, 1000];
+      const folga = 0.04;
+      let y0 = cx[0] / 1000, x0 = cx[1] / 1000, y1 = cx[2] / 1000, x1 = cx[3] / 1000;
+      const fy = (y1 - y0) * folga, fx = (x1 - x0) * folga;
+      y0 = Math.max(0, y0 - fy); x0 = Math.max(0, x0 - fx); y1 = Math.min(1, y1 + fy); x1 = Math.min(1, x1 + fx);
+      const sx = x0 * c0.width, sy = y0 * c0.height, sw = Math.max(1, (x1 - x0) * c0.width), sh = Math.max(1, (y1 - y0) * c0.height);
+      const k = Math.min(1, (lado || 360) / Math.max(sw, sh));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(c0, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      return c;
+    };
+
+    const realcar = (i, sim) => {
+      lista.querySelectorAll(`[data-c="${i}"]`).forEach((b) => b.classList.toggle("ativa", sim));
+      lista.querySelectorAll(`[data-p="${i}"]`).forEach((b) => b.classList.toggle("ativa", sim));
+      caixaEl.querySelectorAll(`[data-linha="${i}"]`).forEach((b) => b.classList.toggle("ativa", sim));
+    };
+
+    // Lado esquerdo: a foto com as caixas numeradas e um cartão por elemento
+    // (o recorte da foto até extrair; depois, o resultado da IA).
+    const desenharPrevias = () => {
+      lista.innerHTML = "";
+      if (!foto || !elementos.length) {
+        lista.innerHTML = `<p class="ia-vazio">${prontos.length ? "" : "Escolha a foto de uma peça pronta (camiseta, uniforme, caneca…) — ou solte/cole a foto aqui. A IA lista os elementos da arte e recria cada um que você marcar como arquivo separado."}</p>`;
+        return;
+      }
+      const mapa = document.createElement("div");
+      mapa.className = "ia-mapa";
+      const quadro = document.createElement("div");
+      quadro.className = "ia-mapa-quadro";
+      const img = document.createElement("img");
+      img.src = foto.url;
+      img.alt = "Foto";
+      quadro.appendChild(img);
+      elementos.forEach((e, i) => {
+        if (!e.caixa) return;
+        const b = document.createElement("div");
+        b.className = "ia-caixa" + (e.marcado ? "" : " desmarcada");
+        b.dataset.c = i;
+        b.style.top = e.caixa[0] / 10 + "%";
+        b.style.left = e.caixa[1] / 10 + "%";
+        b.style.height = (e.caixa[2] - e.caixa[0]) / 10 + "%";
+        b.style.width = (e.caixa[3] - e.caixa[1]) / 10 + "%";
+        b.innerHTML = `<span>${i + 1}</span>`;
+        b.title = e.nome;
+        b.onmouseenter = () => realcar(i, true);
+        b.onmouseleave = () => realcar(i, false);
+        quadro.appendChild(b);
+      });
+      mapa.appendChild(quadro);
+      lista.appendChild(mapa);
+      elementos.forEach((e, i) => {
+        let d;
+        if (extraidos[i]) {
+          d = cartao(extraidos[i].nome, extraidos[i].canvas, usar);
+          d.querySelector(".ia-cartao-nome").insertAdjacentHTML("afterbegin", `<b class="ia-num">${i + 1}</b> `);
+        } else {
+          d = document.createElement("div");
+          d.className = "ia-cartao ia-previa" + (e.marcado ? "" : " desmarcada");
+          d.innerHTML = `<div class="ia-cartao-img" title="${e.marcado ? "Marcado para extrair (toque para desmarcar)" : "Toque para marcar"}"></div>
+            <span class="ia-cartao-nome"><b class="ia-num">${i + 1}</b> ${esc(e.nome)}</span>
+            <span class="ia-cartao-meta">${esc(TIPOS[e.tipo] || "Outro")} · ${e.caixa ? "trecho da foto" : "sem posição na foto"}</span>
+            <div class="ia-cartao-botoes"><button type="button" class="secundario" data-um>${icone("sparkles")} Extrair este</button></div>`;
+          d.querySelector(".ia-cartao-img").appendChild(recorteDe(e));
+          d.querySelector(".ia-cartao-img").onclick = () => { e.marcado = !e.marcado; desenharElementos(); };
+          d.querySelector("[data-um]").onclick = () => extrairLista([i]);
+        }
+        const sel = document.createElement("select");
+        sel.className = "ia-peca";
+        sel.title = "Em que peça do molde este elemento vai";
+        sel.innerHTML = `<option value="">Sem peça</option>` + Object.keys(PECAS).map((k) => `<option value="${k}"${k === e.peca ? " selected" : ""}>${PECAS[k]}</option>`).join("");
+        sel.onchange = () => { e.peca = sel.value; };
+        d.querySelector(".ia-cartao-nome").after(sel);
+        d.dataset.p = i;
+        d.onmouseenter = () => realcar(i, true);
+        d.onmouseleave = () => realcar(i, false);
+        lista.appendChild(d);
+      });
+    };
 
     const desenharElementos = () => {
       caixaEl.innerHTML = elementos.length ? elementos.map((e, i) => `
-        <div class="ia-elemento">
+        <div class="ia-elemento" data-linha="${i}">
+          <b class="ia-num">${i + 1}</b>
           <input type="checkbox" data-i="${i}" ${e.marcado ? "checked" : ""} aria-label="Extrair ${esc(e.nome)}" />
           <input type="text" data-nome="${i}" value="${esc(e.nome)}" maxlength="60" />
           <select data-tipo="${i}">${Object.keys(TIPOS).map((k) => `<option value="${k}"${k === e.tipo ? " selected" : ""}>${TIPOS[k]}</option>`).join("")}</select>
         </div>`).join("") : "";
-      caixaEl.querySelectorAll("[data-i]").forEach((c) => (c.onchange = () => { elementos[c.dataset.i].marcado = c.checked; }));
-      caixaEl.querySelectorAll("[data-nome]").forEach((c) => (c.oninput = () => { elementos[c.dataset.nome].nome = c.value; }));
-      caixaEl.querySelectorAll("[data-tipo]").forEach((c) => (c.onchange = () => { elementos[c.dataset.tipo].tipo = c.value; }));
+      caixaEl.querySelectorAll("[data-i]").forEach((c) => (c.onchange = () => { elementos[c.dataset.i].marcado = c.checked; desenharPrevias(); }));
+      caixaEl.querySelectorAll("[data-nome]").forEach((c) => (c.oninput = () => {
+        elementos[c.dataset.nome].nome = c.value;
+        const n = lista.querySelector(`.ia-previa[data-p="${c.dataset.nome}"] .ia-cartao-nome`);
+        if (n) n.innerHTML = `<b class="ia-num">${Number(c.dataset.nome) + 1}</b> ${esc(c.value)}`;
+      }));
+      caixaEl.querySelectorAll("[data-tipo]").forEach((c) => (c.onchange = () => { elementos[c.dataset.tipo].tipo = c.value; desenharPrevias(); }));
+      caixaEl.querySelectorAll("[data-linha]").forEach((l) => {
+        l.onmouseenter = () => realcar(l.dataset.linha, true);
+        l.onmouseleave = () => realcar(l.dataset.linha, false);
+      });
       btExtrair.classList.toggle("oculto", !elementos.length);
+      desenharPrevias();
     };
 
     const receberFoto = async (f) => {
@@ -258,7 +362,8 @@ const IAImagem = (function () {
       msg.textContent = "Abrindo a foto…";
       try {
         const p = await fotoParaEnviar(f);
-        foto = { ...p, nome: (f.name || "foto").replace(/\.[^.]+$/, "") };
+        foto = { ...p, url: p.canvas.toDataURL("image/jpeg", 0.85), nome: (f.name || "foto").replace(/\.[^.]+$/, "") };
+        Object.keys(extraidos).forEach((k) => delete extraidos[k]);
         const box = $(".ia-foto");
         box.innerHTML = "";
         const img = document.createElement("img");
@@ -298,8 +403,10 @@ const IAImagem = (function () {
       try {
         const r = await chamar({ acao: "analisar", imagem: foto.b64 });
         elementos = (r.elementos || []).map((e) => ({ ...e, marcado: true }));
+        lados = r.lados || {};
+        Object.keys(extraidos).forEach((k) => delete extraidos[k]);
         desenharElementos();
-        msg.textContent = elementos.length ? (r.peca ? r.peca + " · " : "") + elementos.length + " elementos. Desmarque o que não quiser." : "A IA não achou elementos nesta foto.";
+        msg.textContent = elementos.length ? (r.peca ? r.peca + " · " : "") + elementos.length + " elementos. Confira na prévia à esquerda e desmarque o que não quiser." : "A IA não achou elementos nesta foto.";
       } catch (e) {
         console.error(e);
         msg.textContent = e.message || "Não foi possível analisar.";
@@ -308,35 +415,72 @@ const IAImagem = (function () {
       }
     };
 
-    btExtrair.onclick = async () => {
-      const marcados = elementos.filter((e) => e.marcado && e.nome.trim());
-      if (!marcados.length) { msg.textContent = "Marque pelo menos um elemento."; return; }
+    // Extrai os elementos dos índices `indices`, um de cada vez.
+    let extraindo = false;
+    const extrairLista = async (indices) => {
+      if (extraindo || !foto) return;
+      const fila = indices.filter((i) => elementos[i] && elementos[i].nome.trim());
+      if (!fila.length) { msg.textContent = "Marque pelo menos um elemento."; return; }
+      extraindo = true;
       btExtrair.disabled = true;
       btAnalisar.disabled = true;
-      const vazio = lista.querySelector(".ia-vazio");
-      if (vazio) vazio.remove();
       let falhas = 0;
-      for (let i = 0; i < marcados.length; i++) {
-        const e = marcados[i];
-        msg.textContent = `Extraindo ${i + 1} de ${marcados.length}: ${e.nome}…`;
+      for (let n = 0; n < fila.length; n++) {
+        const i = fila[n], e = elementos[i];
+        msg.textContent = `Extraindo ${n + 1} de ${fila.length}: ${e.nome}…`;
+        const cartaoAtual = lista.querySelector(`.ia-previa[data-p="${i}"]`);
+        if (cartaoAtual) cartaoAtual.classList.add("extraindo");
         try {
-          const r = await chamar({ acao: "extrair", imagem: foto.b64, elemento: { nome: e.nome, tipo: e.tipo, descricao: e.descricao } });
+          const rec = e.caixa ? recorteDe(e, 1024).toDataURL("image/jpeg", 0.9).split(",")[1] : undefined;
+          const r = await chamar({ acao: "extrair", imagem: foto.b64, recorte: rec, elemento: { nome: e.nome, tipo: e.tipo, descricao: e.descricao, caixa: e.caixa } });
           if (typeof r.saldo === "number") mostrarSaldo(saldo, r.saldo);
           const c = await resultado(r);
           const nome = (foto.nome ? foto.nome + " - " : "") + e.nome;
           prontos.push({ nome, canvas: c });
-          lista.appendChild(cartao(nome, c, usar));
+          extraidos[i] = { nome, canvas: c };
+          desenharPrevias();
           btZip.classList.remove("oculto");
+          if (aplicar) btAplicar.classList.remove("oculto");
         } catch (err) {
           console.error(err);
           falhas++;
+          if (cartaoAtual) cartaoAtual.classList.remove("extraindo");
           msg.textContent = e.nome + ": " + (err.message || "falhou");
           if (/limite|créditos|chave|servidor|login|equipe/i.test(err.message || "")) break;
         }
       }
-      if (!falhas) msg.textContent = "Pronto. Use Pôr na peça em cada um, ou baixe todos.";
+      if (!falhas) msg.textContent = aplicar ? "Pronto. Confira a peça de cada um e toque em Aplicar nos moldes (ou ponha um por um)." : "Pronto. Use Pôr na peça em cada um, ou baixe todos.";
+      extraindo = false;
       btExtrair.disabled = false;
       btAnalisar.disabled = false;
+    };
+    btExtrair.onclick = () => extrairLista(elementos.map((e, i) => (e.marcado && !extraidos[i] ? i : -1)).filter((i) => i >= 0));
+
+    // Posição do elemento dentro do lado da camiseta (frações), pela foto.
+    const posicaoNoLado = (e) => {
+      const l = lados[e.peca], c = e.caixa;
+      if (!l || !c) return null;
+      const lh = l[2] - l[0], lw = l[3] - l[1];
+      const lim = (v) => Math.max(-0.2, Math.min(1.2, v));
+      return { x: lim((c[1] - l[1]) / lw), y: lim((c[0] - l[0]) / lh), w: Math.min(1.4, (c[3] - c[1]) / lw), h: Math.min(1.4, (c[2] - c[0]) / lh) };
+    };
+    btAplicar.onclick = async () => {
+      const itens = [];
+      const semPeca = [];
+      for (const i of Object.keys(extraidos)) {
+        const e = elementos[i];
+        if (!e || !e.peca) { if (e) semPeca.push(e.nome); continue; }
+        itens.push({ file: await arquivoDe(extraidos[i].canvas, extraidos[i].nome), peca: e.peca, rel: posicaoNoLado(e), fundo: e.tipo === "fundo", nome: e.nome });
+      }
+      if (!itens.length) { msg.textContent = "Escolha a peça de cada elemento (Frente, Costas…) no cartão dele."; return; }
+      if (semPeca.length && !confirm(`Sem peça escolhida (ficam de fora): ${semPeca.join(", ")}. Aplicar os outros?`)) return;
+      btAplicar.disabled = true;
+      try {
+        j.fechar();
+        await aplicar(itens);
+      } finally {
+        btAplicar.disabled = false;
+      }
     };
 
     btZip.onclick = async () => {
