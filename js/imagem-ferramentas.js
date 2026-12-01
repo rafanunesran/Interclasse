@@ -490,6 +490,30 @@ const FerramentasImagem = (function () {
     return linhas.join("\n");
   }
 
+  // SVG (RGB) do traçado, com `wMm` de largura (viewBox nos pixels do traçado).
+  function svgDoTracado(dados, wMm) {
+    const hMm = (wMm * dados.height) / dados.width;
+    const n = (v) => (Math.round(v * 100) / 100).toString();
+    const hex = (c) => "#" + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+    const caminhos = [];
+    dados.layers.forEach((camada, ci) => {
+      if (!dados.usar[ci]) return;
+      const cor = hex(dados.palette[ci]);
+      caminhosDaCamada(camada).forEach((partes) => {
+        const d = [];
+        partes.forEach((p) => {
+          const seg = p.segments;
+          if (!seg.length) return;
+          d.push(`M${n(seg[0].x1)} ${n(seg[0].y1)}`);
+          seg.forEach((sg) => d.push(sg.type === "L" ? `L${n(sg.x2)} ${n(sg.y2)}` : `Q${n(sg.x2)} ${n(sg.y2)} ${n(sg.x3)} ${n(sg.y3)}`));
+          d.push("Z");
+        });
+        if (d.length) caminhos.push(`<path fill="${cor}" fill-rule="evenodd" d="${d.join("")}"/>`);
+      });
+    });
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${n(wMm)}mm" height="${n(hMm)}mm" viewBox="0 0 ${dados.width} ${dados.height}">\n${caminhos.join("\n")}\n</svg>\n`;
+  }
+
   // ---------------- PNG com dpi ----------------
   const TABELA_CRC = (() => {
     const t = new Uint32Array(256);
@@ -558,6 +582,7 @@ const FerramentasImagem = (function () {
           </div>
           <footer class="ferr-img-rodape"><span class="ferr-img-info"></span>
             <button type="button" class="secundario" data-fechar>Cancelar</button>
+            <button type="button" class="secundario" data-baixar disabled title="Baixa o resultado no computador, sem trocar a imagem do desenho">${icone("download")} Baixar</button>
             <button type="button" class="botao-acento" data-aplicar disabled>Aplicar</button></footer>
         </div>`;
       document.body.appendChild(fundo);
@@ -602,15 +627,49 @@ const FerramentasImagem = (function () {
         const wMm = (ctxEl.caixaMm && ctxEl.caixaMm.w) || (src.width / 600) * 25.4;
         const pxPorMm = src.width / wMm;
         const dpiDe = (px) => Math.round((px / wMm) * 25.4);
-        const aplicar = $("[data-aplicar]");
+        const aplicar = $("[data-aplicar]"), baixar = $("[data-baixar]");
         const fazer = { recortar: montarRecortar, semFundo: montarSemFundo, meioTom: montarMeioTom, vetorizar: montarVetorizar, ampliar: montarAmpliar }[qual];
-        fazer({ src, previa, kPrev, wMm, pxPorMm, dpiDe, ajustes, info, msg, tela, quadro, mostrar, aplicar, fechar, nome: ctxEl.nome || "imagem" });
+        fazer({ src, previa, kPrev, wMm, pxPorMm, dpiDe, ajustes, info, msg, tela, quadro, mostrar, aplicar, baixar, fechar, nome: ctxEl.nome || "imagem" });
       })();
     });
   }
 
+  function baixarArquivo(file) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  // Botão de baixar: gera (`gerar(andamento)` devolve um File) e baixa.
+  function ligarBaixar(o, bt, gerar) {
+    bt.disabled = false;
+    bt.onclick = async () => {
+      if (bt.disabled) return;
+      bt.disabled = true;
+      const andamento = (t) => { o.msg.textContent = t; };
+      try {
+        andamento("Gerando…");
+        const f = await gerar(andamento);
+        if (f) baixarArquivo(f);
+        andamento(f ? "Baixado: " + f.name : "");
+      } catch (e) {
+        console.error(e);
+        andamento(e.message || "Não foi possível baixar.");
+      } finally {
+        bt.disabled = false;
+      }
+    };
+  }
+
   // Envia o resultado e fecha. `gerar()` devolve { file, eps? , recorte? }.
+  // O botão Baixar usa o mesmo `gerar` (só o arquivo, sem enviar).
   function botaoAplicar(o, gerar) {
+    if (o.baixar && !o.baixar.onclick) ligarBaixar(o, o.baixar, async (a) => { const r = await gerar(a); return r && r.file; });
     o.aplicar.disabled = false;
     o.aplicar.onclick = async () => {
       o.aplicar.disabled = true;
@@ -854,7 +913,14 @@ const FerramentasImagem = (function () {
           <button type="button" data-val="baixo">Pouco</button><button type="button" data-val="medio" class="ativo">Médio</button><button type="button" data-val="alto">Muito</button></div></div>
       <label class="interruptor"><input type="checkbox" data-o="suavizar" /> <span>Suavizar antes (foto ou imagem com ruído)</span></label>
       <label class="interruptor"><input type="checkbox" data-o="semBranco" /> <span>Tirar o fundo branco</span></label>
-      <p class="pix-ajuda">Sai um EPS vetorial em CMYK, que não perde qualidade em nenhum tamanho. Funciona melhor em logos e desenhos com poucas cores.</p>`;
+      <button type="button" class="secundario" data-svg>${icone("download")} Baixar SVG</button>
+      <p class="pix-ajuda">Sai um EPS vetorial em CMYK, que não perde qualidade em nenhum tamanho (Baixar, embaixo, leva o EPS para o computador; o SVG abre no Illustrator, Inkscape e Corel). Funciona melhor em logos e desenhos com poucas cores.</p>`;
+    ligarBaixar(o, o.ajustes.querySelector("[data-svg]"), async (andamento) => {
+      andamento("Vetorizando na resolução final…");
+      await pausa();
+      const dados = await tracar(reduzir(o.src, 1800), op);
+      return new File([svgDoTracado(dados, o.wMm)], nomeCom(o.nome, "vetor", "svg"), { type: "image/svg+xml" });
+    });
     const ladoPrevia = 600;
     const fonte = reduzir(o.src, ladoPrevia);
     let vez = 0;
@@ -956,5 +1022,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, tracar, epsDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
 })();
