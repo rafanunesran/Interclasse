@@ -182,6 +182,12 @@ service cloud.firestore {
       }
     }
 
+    // Biblioteca de artes (js/biblioteca.js): imagens guardadas pela equipe
+    // para usar de novo no editor. Interno da produção.
+    match /biblioteca/{itemId} {
+      allow read, write: if ehProducao();
+    }
+
     // Gerações na nuvem (js/nuvem.js): o site (admin) cria o pedido; a
     // máquina lê e atualiza o andamento e o resultado.
     match /trabalhos/{trabalhoId} {
@@ -293,6 +299,10 @@ service cloud.firestore {
           allow read, write: if producaoDe(org);
           allow read: if ehMaquina();
         }
+      }
+
+      match /biblioteca/{itemId} {
+        allow read, write: if producaoDe(org);
       }
 
       match /trabalhos/{trabalhoId} {

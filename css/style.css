@@ -3493,6 +3493,26 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .ferr-alca.a-se { left: 100%; top: 100%; cursor: nwse-resize; } .ferr-alca.a-s { left: 50%; top: 100%; cursor: ns-resize; }
 .ferr-alca.a-sw { left: 0; top: 100%; cursor: nesw-resize; } .ferr-alca.a-w { left: 0; top: 50%; cursor: ew-resize; }
 .ferr-img-quadro { overflow: hidden; }
+/* Biblioteca de artes (js/biblioteca.js) */
+.bib-barra { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid #2c2d34; }
+.bib-barra input[type="search"] { margin: 0; width: min(260px, 100%); }
+.bib-grade { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; align-content: start; }
+.bib-vazio { grid-column: 1 / -1; color: #9ca3af; text-align: center; margin: 40px 0; font-size: 0.9rem; }
+.bib-item { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 10px; background: #25262c; border: 1px solid #2f3037; cursor: pointer; }
+.bib-item:hover, .bib-item:focus-visible { border-color: var(--acento, #ff5b22); outline: none; }
+.bib-miniatura { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border-radius: 7px; overflow: hidden; color: #6b7280; font-size: 2rem;
+  background: repeating-conic-gradient(#2a2b31 0% 25%, #22232a 0% 50%) 0 0 / 16px 16px; }
+.bib-miniatura img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.bib-nome { font-size: 0.85rem; color: #e5e7eb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bib-meta { font-size: 0.72rem; color: #9ca3af; }
+.bib-apagar { position: absolute; top: 12px; right: 12px; margin: 0; width: 28px; height: 28px; padding: 0; border-radius: 7px; display: none; align-items: center; justify-content: center; background: rgba(20, 20, 24, 0.85); color: #fca5a5; }
+.bib-item:hover .bib-apagar, .bib-item:focus-within .bib-apagar { display: inline-flex; }
+.bib-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 14px 0; }
+.bib-form .ferr-img-rodape { margin: 0 -14px; }
+.bib-form-previa { height: 160px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: repeating-conic-gradient(#2a2b31 0% 25%, #22232a 0% 50%) 0 0 / 16px 16px; }
+.bib-form-previa img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.bib-erro { color: #fca5a5; margin: 0; font-size: 0.82rem; min-height: 1em; }
+@media (hover: none) { .bib-apagar { display: inline-flex; } }
 @media (max-width: 760px) {
   .ferr-img-corpo { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
   .ferr-img-ajustes { border-left: 0; border-top: 1px solid #2c2d34; max-height: 40vh; }

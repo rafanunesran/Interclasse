@@ -48,6 +48,8 @@ await r("admin le movimentacoes", assertSucceeds(getDoc(doc(adm2,"movimentacoes/
 await r("producao NAO le movimentacoes", assertFails(getDoc(doc(prod,"movimentacoes/m1"))));
 await r("producao le producao", assertSucceeds(getDoc(doc(prod,"producao/l1"))));
 await r("intruso NAO le producao", assertFails(getDoc(doc(intruso,"producao/l1"))));
+await r("producao grava na biblioteca", assertSucceeds(setDoc(doc(prod,"biblioteca/b1"),{nome:"x",categoria:"logo"})));
+await r("intruso NAO le biblioteca", assertFails(getDoc(doc(intruso,"biblioteca/b1"))));
 await r("intruso NAO cria membro sem convite", assertFails(setDoc(doc(intruso,"membros/i"),{email:"i@x.com",papel:"admin"})));
 await r("convidado sem email confirmado recusado", assertFails(setDoc(doc(novoNV,"membros/novo"),{email:"novo@x.com",papel:"producao"})));
 await r("convidado NAO sobe de papel", assertFails(setDoc(doc(novo,"membros/novo"),{email:"novo@x.com",papel:"dono"})));
@@ -86,6 +88,8 @@ await r("org: dono B NAO le movimentacoes de A", assertFails(getDoc(doc(donoB,"o
 await r("org: dono B NAO cria time em A", assertFails(setDoc(doc(donoB,"orgs/a/turmas/t9"),{nome:"x"})));
 await r("org: dono A cria time em A", assertSucceeds(setDoc(doc(donoA,"orgs/a/turmas/t9"),{nome:"x"})));
 await r("org: producao A le producao de A", assertSucceeds(getDoc(doc(prodA,"orgs/a/producao/l"))));
+await r("org: producao A grava na biblioteca de A", assertSucceeds(setDoc(doc(prodA,"orgs/a/biblioteca/b"),{nome:"x"})));
+await r("org: dono B NAO le biblioteca de A", assertFails(getDoc(doc(donoB,"orgs/a/biblioteca/b"))));
 await r("org: producao A NAO le movimentacoes de A", assertFails(getDoc(doc(prodA,"orgs/a/movimentacoes/m"))));
 await r("org: admin raiz NAO le privado de A", assertFails(getDoc(doc(adm2,"orgs/a/turmas/t1/privado/acesso"))));
 await r("org: admin raiz NAO le privado de A (grupo)", assertFails(getDocs(collectionGroup(adm2,"privado"))));

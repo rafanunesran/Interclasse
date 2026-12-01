@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261201e";
+const VERSAO_MOCKUP3D = "20261201f";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2915,7 +2915,8 @@ function desenharEditorLayout() {
             ${ferramenta("brasao", "shield", "Adicionar brasão do time")}
             ${ferramenta("logo", "tag", "Adicionar logo da empresa")}
             ${ferramenta("detalhe", "waves", "Adicionar detalhe da manga")}
-            ${ferramenta("imagem", "image", "Adicionar imagem própria (TIFF CMYK, PNG 600 dpi ou EPS): patrocinador, selo, desenho… Também dá para soltar o arquivo no desenho ou colar com Ctrl+V")}`}
+            ${ferramenta("imagem", "image", "Adicionar imagem própria (TIFF CMYK, PNG 600 dpi ou EPS): patrocinador, selo, desenho… Também dá para soltar o arquivo no desenho ou colar com Ctrl+V")}
+            ${ferramenta("biblioteca", "library", "Biblioteca: pôr na peça uma arte guardada (fundos, logos, figuras, textos)")}`}
             <div class="ferramenta-grupo">
               <button type="button" class="ferramenta" data-ferramenta="forma" title="Formas (U): escolha e arraste no molde para desenhar" aria-label="Formas">${icone("shapes")}</button>
               <div class="menu-formas" role="menu">${Object.entries(EPS.FORMAS).map(([v, t]) =>
@@ -5212,7 +5213,9 @@ async function adicionarImagemLayout(arquivoDado, ponto) {
     alert("Envie o molde de corte desta peça na aba Tamanhos primeiro.");
     return;
   }
-  const arquivo = await escolherImagemDeElemento(undefined, arquivoDado);
+  // Um arquivo já no Drive (da biblioteca) entra como está.
+  const jaEnviado = arquivoDado && !(arquivoDado instanceof Blob) && arquivoDado.formato;
+  const arquivo = jaEnviado ? arquivoDado : await escolherImagemDeElemento(undefined, arquivoDado);
   if (!arquivo) return;
   const b = m.base;
   const w = b.w * 0.3;
@@ -5235,7 +5238,12 @@ async function adicionarImagemLayout(arquivoDado, ponto) {
   desenharEditorLayout();
 }
 
-function adicionarElementoLayout(tipo) {
+async function adicionarElementoLayout(tipo) {
+  if (tipo === "biblioteca") {
+    const arquivo = await Biblioteca.escolher();
+    if (arquivo) adicionarImagemLayout(arquivo);
+    return;
+  }
   if (tipo === "imagem") {
     adicionarImagemLayout();
     return;
@@ -5600,7 +5608,9 @@ function renderizarPainelLayout() {
       ${ehCaixaImagem(el) ? `<label class="interruptor"><input type="checkbox" data-proporcao ${EPS.imagemLivre(elT) ? "" : "checked"} /> <span>Manter proporção</span></label>
         <p class="pix-ajuda">Desmarque para esticar na largura e na altura, cada uma no seu.</p>` : ""}
       ${elT.tipo === "imagem" ? `<p class="pix-ajuda">Arquivo: <strong>${escapeHtmlAdmin((elT.arquivo && elT.arquivo.nomeArquivo) || "—")}</strong>${elT.arquivo && elT.arquivo.formato ? ` (${escapeHtmlAdmin(elT.arquivo.formato.toUpperCase())})` : ""}</p>
-        <div class="arte-botoes-el"><button type="button" class="secundario" data-trocar-imagem>${icone("image")} Trocar imagem${layoutModo && !extra ? " " + ondeNoEditor() : ""}</button></div>
+        <div class="arte-botoes-el"><button type="button" class="secundario" data-trocar-imagem>${icone("image")} Trocar imagem${layoutModo && !extra ? " " + ondeNoEditor() : ""}</button>
+          <button type="button" class="secundario" data-trocar-biblioteca title="Trocar por uma arte da biblioteca">${icone("library")} Da biblioteca</button>
+          <button type="button" class="secundario" data-guardar-biblioteca title="Guardar esta imagem para usar em outros times">${icone("bookmark-plus")} Guardar na biblioteca</button></div>
         ${htmlFerramentasImagem(elT, c)}` : ""}
       <div class="arte-botoes-el">
         <button type="button" class="secundario" data-acao="centralizar">${icone("move-horizontal")} Centralizar na largura</button>
@@ -5766,6 +5776,20 @@ function renderizarPainelLayout() {
     btTrocar.onclick = async () => {
       const arquivo = await escolherImagemDeElemento();
       if (arquivo) gravarEstiloElemento(el.id, "arquivo", arquivo);
+    };
+  }
+  const btTrocarBib = box.querySelector("[data-trocar-biblioteca]");
+  if (btTrocarBib) {
+    btTrocarBib.onclick = async () => {
+      const arquivo = await Biblioteca.escolher();
+      if (arquivo) gravarEstiloElemento(el.id, "arquivo", limparParaFirestore(arquivo));
+    };
+  }
+  const btGuardarBib = box.querySelector("[data-guardar-biblioteca]");
+  if (btGuardarBib) {
+    btGuardarBib.onclick = async () => {
+      const a = (elementoNoEditor(el) || {}).arquivo;
+      if (await Biblioteca.guardar(a)) estadoSalvarLayout("Guardada na biblioteca");
     };
   }
   box.querySelectorAll("[data-ferr-img]").forEach((b) => {
