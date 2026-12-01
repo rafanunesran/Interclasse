@@ -63,6 +63,21 @@ service cloud.firestore {
         && request.auth.token.email == "maquina.interclasse@gmail.com";
     }
 
+    // ---------- Empresas (modo orgs) ----------
+    // Papel do usuário logado na equipe da empresa `org` (orgs/{org}/membros).
+    function papelEm(org) {
+      return request.auth != null
+          && exists(/databases/$(database)/documents/orgs/$(org)/membros/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/orgs/$(org)/membros/$(request.auth.uid)).data.papel
+        : "";
+    }
+    function adminDe(org) {
+      return ehMaster() || papelEm(org) in ["dono", "admin"];
+    }
+    function producaoDe(org) {
+      return adminDe(org) || papelEm(org) == "producao";
+    }
+
     // Equipe do painel: membros/{uid} = { email, papel, nome?, criadoEm }.
     // Cada um lê o próprio; só dono (ou master) gerencia. Quem tem convite
     // (convites/{email}) cria o próprio membro com o papel do convite.
@@ -77,13 +92,31 @@ service cloud.firestore {
       allow create, update, delete: if ehMaster() || papel() == "dono";
     }
 
-    // Convites da equipe, pelo e-mail (em minúsculas): { papel, convidadoPor, criadoEm }.
+    // Convites da equipe, pelo e-mail (em minúsculas): { papel, org?, convidadoPor, criadoEm }.
+    // Com `org`, o convite é para a equipe daquela empresa (orgs/{org}/membros);
+    // sem `org`, para a equipe antiga da raiz (membros).
+    function donoDoConvite(dados) {
+      return ehMaster()
+        || (dados.get("org", "") == "" && papel() == "dono")
+        || (dados.get("org", "") != "" && papelEm(dados.get("org", "")) == "dono");
+    }
     match /convites/{email} {
-      allow read: if ehAdmin() || (emailConfirmado() && request.auth.token.email == email);
-      allow delete: if ehMaster() || papel() == "dono"
+      allow read: if ehMaster()
+          || (resource.data.get("org", "") == "" && ehAdmin())
+          || (resource.data.get("org", "") != "" && adminDe(resource.data.get("org", "")))
           || (emailConfirmado() && request.auth.token.email == email);
-      allow create, update: if (ehMaster() || papel() == "dono")
+      allow delete: if donoDoConvite(resource.data)
+          || (emailConfirmado() && request.auth.token.email == email);
+      allow create, update: if donoDoConvite(request.resource.data)
           && request.resource.data.papel in ["dono", "admin", "producao"];
+    }
+
+    // Empresa de cada pessoa da equipe (modo orgs): usuarios/{uid} = { org, email }.
+    // A pessoa grava o próprio, e só apontando para uma empresa onde já é membro.
+    match /usuarios/{uid} {
+      allow read: if ehMaster() || (request.auth != null && request.auth.uid == uid);
+      allow create, update: if ehMaster() || (request.auth != null && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/orgs/$(request.resource.data.org)/membros/$(uid)));
     }
 
     // Documentos de configuração do site (config/...).
@@ -157,8 +190,9 @@ service cloud.firestore {
     }
 
     // Leitura de todos os "privado" de uma vez (collectionGroup) no Super Admin.
+    // (Só os times da raiz: nos de uma empresa vale a regra de orgs/{org}.)
     match /{caminho=**}/privado/{docId} {
-      allow read: if ehAdmin();
+      allow read: if ehMaster() || (ehAdmin() && caminho[0] == "turmas");
     }
 
     // Times (a coleção continua com o nome antigo, "turmas", para não
@@ -197,6 +231,100 @@ service cloud.firestore {
         // Exclusão de aluno pelo representante continua "suave" (excluido=true).
         // O delete de verdade só acontece quando o admin exclui o time inteiro.
         allow delete: if ehAdmin();
+      }
+    }
+      // ============================================================
+    // EMPRESAS: orgs/{org}/... — os mesmos dados de cima, um conjunto por
+    // empresa. Cada regra usa a equipe DAQUELA empresa (adminDe(org)), então
+    // uma empresa nunca lê nem grava os dados de outra.
+    // ============================================================
+    match /orgs/{org} {
+      // Nome, logo e cores da empresa: a loja pública precisa ler.
+      allow read: if true;
+      allow create, delete: if ehMaster();
+      allow update: if ehMaster() || papelEm(org) == "dono";
+
+      match /membros/{uid} {
+        allow read: if request.auth != null && (request.auth.uid == uid || adminDe(org));
+        allow create: if request.auth != null && request.auth.uid == uid
+            && emailConfirmado()
+            && exists(/databases/$(database)/documents/convites/$(request.auth.token.email))
+            && get(/databases/$(database)/documents/convites/$(request.auth.token.email)).data.get("org", "") == org
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.papel ==
+               get(/databases/$(database)/documents/convites/$(request.auth.token.email)).data.papel;
+        allow create, update, delete: if ehMaster() || papelEm(org) == "dono";
+      }
+
+      match /config/{docId} {
+        allow read: if true;
+        allow create, update: if adminDe(org) &&
+          (docId == "geral" || docId == "tamanhos" || docId == "moldes" || docId == "layout");
+        allow delete: if false;
+      }
+
+      match /clientes/{clienteId} {
+        allow read: if true;
+        allow create, update, delete: if adminDe(org);
+      }
+
+      match /cobrancas/{cobrancaId} {
+        allow read, write: if false;
+      }
+
+      match /precos/{precoId} {
+        allow get: if true;
+        allow list: if adminDe(org);
+        allow create, update, delete: if adminDe(org);
+      }
+
+      match /movimentacoes/{movId} {
+        allow read, create, update: if adminDe(org);
+        allow delete: if false;
+      }
+
+      match /producao/{levaId} {
+        allow read, write: if producaoDe(org);
+        allow read: if ehMaquina();
+        allow update: if ehMaquina() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["metragem"]);
+
+        match /itens/{itemId} {
+          allow read, write: if producaoDe(org);
+          allow read: if ehMaquina();
+        }
+      }
+
+      match /trabalhos/{trabalhoId} {
+        allow read, write: if producaoDe(org);
+        allow read, update: if ehMaquina();
+      }
+
+      match /turmas/{timeId} {
+        allow read: if true;
+        allow create: if adminDe(org);
+        allow update: if request.auth != null;
+        allow delete: if adminDe(org);
+
+        match /privado/{docId} {
+          allow read, write: if adminDe(org);
+        }
+
+        match /sessoes/{uid} {
+          allow create, update: if request.auth != null
+            && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(["senha", "em"])
+            && exists(/databases/$(database)/documents/orgs/$(org)/turmas/$(timeId)/privado/acesso)
+            && request.resource.data.senha ==
+               get(/databases/$(database)/documents/orgs/$(org)/turmas/$(timeId)/privado/acesso).data.senha;
+          allow read, delete: if adminDe(org);
+        }
+
+        match /alunos/{alunoId} {
+          allow read: if true;
+          allow create, update: if request.auth != null;
+          allow delete: if adminDe(org);
+        }
       }
     }
   }

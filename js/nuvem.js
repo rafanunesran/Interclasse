@@ -17,7 +17,7 @@ let escutandoTrabalhos = false;
 function escutarTrabalhosNuvem() {
   if (escutandoTrabalhos) return;
   escutandoTrabalhos = true;
-  db.collection(COL_TRABALHOS).orderBy("criadoEmMs", "desc").limit(60).onSnapshot(
+  colOrg(COL_TRABALHOS).orderBy("criadoEmMs", "desc").limit(60).onSnapshot(
     (snap) => {
       Object.keys(trabalhosNuvem).forEach((k) => delete trabalhosNuvem[k]);
       snap.forEach((d) => (trabalhosNuvem[d.id] = { id: d.id, ...d.data() }));
@@ -39,7 +39,7 @@ async function pedirGeracaoNaNuvem(linhas, nomeBase, levaId, op) {
     return;
   }
   const id = novoIdTrabalho();
-  const ref = db.collection(COL_TRABALHOS).doc(id);
+  const ref = colOrg(COL_TRABALHOS).doc(id);
   await ref.set({
     levaId, nomeBase,
     itens: linhas.map((l) => l.item && l.item.id).filter(Boolean),
@@ -55,7 +55,7 @@ async function pedirGeracaoNaNuvem(linhas, nomeBase, levaId, op) {
     criadoEmMs: Date.now()
   });
   try {
-    const resp = await fetch(driveScriptUrl, { method: "POST", body: JSON.stringify({ acao: "nuvem", trabalhoId: id }) });
+    const resp = await fetch(driveScriptUrl, { method: "POST", body: JSON.stringify({ acao: "nuvem", trabalhoId: MODO_ORGS ? ORG_ID + "__" + id : id }) });
     const dados = await resp.json();
     if (!dados || !dados.ok) throw new Error((dados && dados.erro) || "O Apps Script não respondeu.");
     if (dados.actionsUrl) await ref.update({ actionsUrl: dados.actionsUrl });
@@ -131,7 +131,7 @@ function preencherTrabalhosDaLeva(el) {
   el.querySelectorAll("[data-remover-trabalho]").forEach((b) => {
     b.onclick = async () => {
       if (!confirm("Tirar este registro da lista? Os arquivos no Google Drive continuam.")) return;
-      await db.collection(COL_TRABALHOS).doc(b.dataset.removerTrabalho).delete();
+      await colOrg(COL_TRABALHOS).doc(b.dataset.removerTrabalho).delete();
     };
   });
 }
@@ -160,7 +160,7 @@ function esperarCondicao(cond, ms, oQue) {
 // etapa, %, avisos) vai para o documento do trabalho a cada poucos segundos.
 // Devolve { avisos, resumo }.
 async function executarTrabalhoNuvem(id, runUrl) {
-  const ref = db.collection(COL_TRABALHOS).doc(id);
+  const ref = colOrg(COL_TRABALHOS).doc(id);
   const snap = await ref.get();
   if (!snap.exists) throw new Error("Trabalho " + id + " não encontrado.");
   const t = snap.data();
@@ -286,7 +286,7 @@ function criarRegistroCopia(levaId, nomeBase, op, nCamisetas, prog) {
   const z = (n) => String(n).padStart(2, "0");
   const lote = `${nomeBase} - ${z(d.getDate())}-${z(d.getMonth() + 1)}-${d.getFullYear()} ${z(d.getHours())}h${z(d.getMinutes())}`;
   const id = novoIdTrabalho();
-  const ref = db.collection(COL_TRABALHOS).doc(id);
+  const ref = colOrg(COL_TRABALHOS).doc(id);
   const reg = { arquivos: [], previas: [], pastaUrl: "" };
   let criado = null;
   const salvarRegistro = async () => {

@@ -44,24 +44,32 @@ const AMBIENTE = (function () {
     escolhido = new URLSearchParams(window.location.search).get("ambiente") || "";
   } catch (e) { /* sem URLSearchParams: segue o guardado */ }
   try {
-    if (escolhido === "teste") localStorage.setItem(CHAVE_AMBIENTE, "teste");
+    if (escolhido === "teste" || escolhido === "emulador") localStorage.setItem(CHAVE_AMBIENTE, escolhido);
     else if (escolhido === "producao") localStorage.removeItem(CHAVE_AMBIENTE);
-    return localStorage.getItem(CHAVE_AMBIENTE) === "teste" ? "teste" : "producao";
+    const guardado = localStorage.getItem(CHAVE_AMBIENTE);
+    return guardado === "teste" || guardado === "emulador" ? guardado : "producao";
   } catch (e) {
-    return escolhido === "teste" ? "teste" : "producao";
+    return escolhido === "teste" || escolhido === "emulador" ? escolhido : "producao";
   }
 })();
 
-const firebaseConfig = AMBIENTE === "teste" ? FIREBASE_TESTE : FIREBASE_PRODUCAO;
+// Dados separados por empresa (orgs/{orgId}/...). Ligado no teste e no
+// emulador; a produção liga no dia da migração (ver js/orgs.js e o README).
+const MODO_ORGS = AMBIENTE !== "producao";
+
+// "emulador" = Firebase rodando no próprio computador (firebase emulators),
+// usado nos testes automáticos; usa os dados do projeto de teste como base.
+const firebaseConfig = AMBIENTE === "producao" ? FIREBASE_PRODUCAO : FIREBASE_TESTE;
 
 // Faixa amarela no topo enquanto o teste estiver ligado.
-if (AMBIENTE === "teste") {
+if (AMBIENTE !== "producao") {
   const mostrarFaixaTeste = () => {
     const faixa = document.createElement("div");
     faixa.setAttribute("role", "status");
     faixa.style.cssText = "position:sticky;top:0;z-index:99999;background:#facc15;color:#111;" +
       "font:600 14px/1.4 system-ui,sans-serif;padding:6px 12px;text-align:center";
-    faixa.textContent = "AMBIENTE DE TESTE (interkicks-teste): nada aqui afeta os pedidos reais. ";
+    faixa.textContent = (AMBIENTE === "emulador" ? "EMULADOR LOCAL" : "AMBIENTE DE TESTE (interkicks-teste)") +
+      ": nada aqui afeta os pedidos reais. ";
     const sair = document.createElement("a");
     sair.href = "?ambiente=producao";
     sair.textContent = "Voltar para produção";

@@ -531,7 +531,8 @@ function cabecalhosGithub_(token) {
 function dispararNuvem_(dados) {
   try {
     var id = String(dados.trabalhoId || "");
-    if (!/^[A-Za-z0-9_-]{6,60}$/.test(id)) return { ok: false, erro: "Trabalho inv\u00e1lido." };
+    // Com empresa, o id chega como "<org>__<trabalho>" (ver tools/nuvem/worker.js).
+    if (!/^[A-Za-z0-9_-]{6,90}$/.test(id)) return { ok: false, erro: "Trabalho inv\u00e1lido." };
     var cfg = propsNuvem_();
     if (!cfg.githubToken) {
       return { ok: false, erro: "Falta a propriedade GITHUB_TOKEN no Apps Script (engrenagem \u2192 Propriedades do script)." };

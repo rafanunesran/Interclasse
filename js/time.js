@@ -83,7 +83,7 @@ async function iniciar() {
 
   preencherSelectTamanhos(document.getElementById("tamanho"));
 
-  const doc = await db.collection(COL_TIMES).doc(timeId).get();
+  const doc = await colOrg(COL_TIMES).doc(timeId).get();
   if (!doc.exists) {
     elNomeTime.textContent = "Time não encontrado.";
     return;
@@ -109,7 +109,7 @@ async function iniciar() {
   escutarAlunos();
 
   // Mantém o status do time atualizado em tempo real.
-  db.collection(COL_TIMES).doc(timeId).onSnapshot(async (snap) => {
+  colOrg(COL_TIMES).doc(timeId).onSnapshot(async (snap) => {
     if (snap.exists) {
       timeAtual = snap.data();
       preencherVersoesDoFormulario();
@@ -129,7 +129,7 @@ async function mostrarCliente() {
     return;
   }
   try {
-    const doc = await db.collection(COL_CLIENTES).doc(clienteId).get();
+    const doc = await colOrg(COL_CLIENTES).doc(clienteId).get();
     const nome = doc.exists ? doc.data().nome : "";
     if (!nome) {
       elClienteTime.classList.add("oculto");
@@ -139,7 +139,7 @@ async function mostrarCliente() {
     elClienteTime.classList.remove("oculto");
     // "Voltar" leva para a loja já filtrada neste cliente.
     if (elLinkVoltarLoja) {
-      elLinkVoltarLoja.href = "index.html?cliente=" + encodeURIComponent(clienteId);
+      elLinkVoltarLoja.href = comOrg("index.html?cliente=" + encodeURIComponent(clienteId));
       elLinkVoltarLoja.innerHTML = icone("arrow-left") + " " + escapeHtml("Times de " + nome);
     }
   } catch (e) {
@@ -154,7 +154,7 @@ async function aplicarFechamentoAutomatico() {
   const novo = statusAutoPorData(timeAtual);
   if (!novo) return;
   try {
-    await db.collection(COL_TIMES).doc(timeId).update({
+    await colOrg(COL_TIMES).doc(timeId).update({
       statusPedido: novo,
       fechado: true,
       fechadoEm: firebase.firestore.FieldValue.serverTimestamp()
@@ -272,7 +272,7 @@ function renderizarGaleria() {
 // girar a camiseta em 3D. O three.js, os modelos e as texturas só são
 // baixados ao tocar no botão (js/mockup3d.js).
 
-const VERSAO_MOCKUP3D = "20261201a";
+const VERSAO_MOCKUP3D = "20261201b";
 let botao3d = null;
 
 // Texturas do 3D da oficial (versao "") ou de outra versão do time.
@@ -718,7 +718,7 @@ async function conferirSenhaTime(valor) {
   if (timeAtual && timeAtual.senha) return valor === timeAtual.senha;
   try {
     const user = auth.currentUser || (await entrarAnonimo());
-    await db.collection(COL_TIMES).doc(timeId).collection("sessoes").doc(user.uid).set({
+    await colOrg(COL_TIMES).doc(timeId).collection("sessoes").doc(user.uid).set({
       senha: valor,
       em: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -886,7 +886,7 @@ if (elBtnPagarCarrinho) {
 // ---------------- Listagem em tempo real ----------------
 
 function escutarAlunos() {
-  db.collection(COL_TIMES)
+  colOrg(COL_TIMES)
     .doc(timeId)
     .collection("alunos")
     .where("excluido", "==", false)
@@ -1100,7 +1100,7 @@ function preencherCelulaVersao(td, aluno, podeEditar) {
 
 // Grava a versão da camiseta. O onSnapshot redesenha a lista sozinho.
 function marcarVersao(aluno, valor) {
-  return db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
+  return colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
     .update(camposVersaoAluno(valor))
     .catch((erro) => {
       console.error(erro);
@@ -1134,7 +1134,7 @@ function preencherCelulaProf(td, aluno, podeEditar) {
 
   td.appendChild(criarCheckProf(aluno, (valor, chk) => {
     chk.disabled = true;
-    db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
+    colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
       .update({ prof: !!valor })
       .catch((erro) => {
         console.error(erro);
@@ -1156,7 +1156,7 @@ function preencherCelulaSem(td, aluno, podeEditar) {
   }
   td.appendChild(criarChavesSemElementos(aluno, (id, tirar, botao) => {
     botao.disabled = true;
-    db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
+    colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
       .update({ ["sem." + id]: tirar ? true : firebase.firestore.FieldValue.delete() })
       .catch((erro) => {
         console.error(erro);
@@ -1336,7 +1336,7 @@ function editarLinha(tr, aluno) {
       return;
     }
     try {
-      await db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
+      await colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
         nome: novoNome,
         tamanho: selectTamanho.value,
         numero: inputNumero.value.trim(),
@@ -1381,7 +1381,7 @@ function editarLinha(tr, aluno) {
 async function excluirAluno(aluno) {
   if (!confirm(`Remover "${aluno.nome}" da lista?`)) return;
   try {
-    await db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
+    await colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
       excluido: true
     });
   } catch (erro) {
@@ -1469,7 +1469,7 @@ if (elFormAjuste) {
     const botao = elFormAjuste.querySelector("button[type=submit]");
     botao.disabled = true;
     try {
-      await db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
+      await colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
         ajusteSolicitado: true,
         ajusteProposto: proposto,
         ajusteMotivo: obs,
@@ -1704,6 +1704,8 @@ async function irParaCheckoutMp(itens) {
         // Formato novo: cada camiseta com o seu time (o carrinho pode ter
         // filhos de times diferentes).
         itens: itens.map((i) => ({ timeId: i.timeId, alunoId: i.alunoId })),
+        // Empresa dona do pedido (o backend lê orgs/{org}/...).
+        org: MODO_ORGS ? ORG_ID : undefined,
         // Campos antigos, para um backend ainda não republicado cobrar pelo
         // menos as camisetas deste time em vez de falhar.
         timeId: timeId,
@@ -1786,7 +1788,7 @@ if (elPixJaPaguei) {
       // pela metade.
       const lote = db.batch();
       pagamentoAtual.forEach((item) => {
-        const ref = db.collection(COL_TIMES).doc(item.timeId)
+        const ref = colOrg(COL_TIMES).doc(item.timeId)
           .collection("alunos").doc(item.alunoId);
         lote.update(ref, {
           pagamentoDeclarado: true,
@@ -1824,7 +1826,7 @@ if (elBtnSalvarDataLimite) {
     esconderMensagem(elMsgDataLimite);
     const valor = elDataLimite.value; // "YYYY-MM-DD" ou ""
     try {
-      await db.collection(COL_TIMES).doc(timeId).update({
+      await colOrg(COL_TIMES).doc(timeId).update({
         dataLimite: valor || firebase.firestore.FieldValue.delete()
       });
       mostrarMensagem(

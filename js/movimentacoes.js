@@ -48,7 +48,7 @@ FIN_VISOES.push({ id: "lotes", label: "Custos por lote" });
 const MOV_CAT_CUSTO = { "Impressão": "impressao", "Costureira": "costureira" };
 
 function escutarMovimentacoes() {
-  db.collection(COL_MOVIMENTACOES).onSnapshot(
+  colOrg(COL_MOVIMENTACOES).onSnapshot(
     (snap) => {
       movimentacoes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       movCarregadas = true;
@@ -532,7 +532,7 @@ function movLigar(alvo) {
     const botao = form.querySelector('button[type="submit"]');
     botao.disabled = true;
     try {
-      await db.collection(COL_MOVIMENTACOES).add(dados);
+      await colOrg(COL_MOVIMENTACOES).add(dados);
       movFormAberto = false;
       movRascunho = null;
       redesenhar();
@@ -554,7 +554,7 @@ async function quitarMovimentacao(id) {
   if (data === null) return;
   const iso = /^\d{4}-\d{2}-\d{2}$/.test(data.trim()) ? data.trim() : movHojeIso();
   try {
-    await db.collection(COL_MOVIMENTACOES).doc(id).update({
+    await colOrg(COL_MOVIMENTACOES).doc(id).update({
       aPagar: false,
       pagoEm: iso,
       atualizadoEm: firebase.firestore.FieldValue.serverTimestamp()
@@ -574,7 +574,7 @@ async function cancelarMovimentacao(id) {
     "Ele deixa de contar no saldo, mas continua no histórico. Motivo (opcional):", "");
   if (motivo === null) return;
   try {
-    await db.collection(COL_MOVIMENTACOES).doc(id).update({
+    await colOrg(COL_MOVIMENTACOES).doc(id).update({
       cancelado: true,
       motivoCancelamento: motivo.trim(),
       canceladoEm: firebase.firestore.FieldValue.serverTimestamp()

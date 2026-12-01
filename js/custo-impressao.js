@@ -289,7 +289,7 @@ function abrirCalculadoraMetro(levaId) {
     const botao = form.querySelector('button[type="submit"]');
     botao.disabled = true;
     try {
-      await db.collection(COL_MOVIMENTACOES).add({
+      await colOrg(COL_MOVIMENTACOES).add({
         tipo: "pagamento",
         valor: total,
         data: form.data.value || movHojeIso(),

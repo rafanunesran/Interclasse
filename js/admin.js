@@ -231,7 +231,7 @@ if (elTopoAdmin) {
 // misturarem com os do outro. Times sem cliente continuam funcionando.
 
 function escutarClientes() {
-  db.collection(COL_CLIENTES).onSnapshot(
+  colOrg(COL_CLIENTES).onSnapshot(
     (snap) => {
       const idsAtuais = new Set();
       snap.forEach((doc) => {
@@ -442,11 +442,11 @@ if (elFormCriarCliente) {
       let id = slugify(nome) || "cliente";
       let idFinal = id;
       let sufixo = 2;
-      while ((await db.collection(COL_CLIENTES).doc(idFinal).get()).exists) {
+      while ((await colOrg(COL_CLIENTES).doc(idFinal).get()).exists) {
         idFinal = `${id}-${sufixo}`;
         sufixo++;
       }
-      await db.collection(COL_CLIENTES).doc(idFinal).set({
+      await colOrg(COL_CLIENTES).doc(idFinal).set({
         nome,
         contato,
         criadoEm: firebase.firestore.FieldValue.serverTimestamp()
@@ -491,7 +491,7 @@ function renderizarClientesAdmin() {
         cliente.oculto === true ? ` <span class="badge oculto-loja">${icone("eye-off")} Oculto na loja</span>` : ""}</h2>
       ${cliente.oculto === true ? '<p class="pix-ajuda">Este cliente e os times dele não aparecem na loja. Os links diretos dos times continuam funcionando.</p>' : ""}
       ${cliente.contato ? `<p>Contato: ${escapeHtmlAdmin(cliente.contato)}</p>` : ""}
-      <p>${times.length} time(s) &middot; ${camisetas} camiseta(s) &middot; Link: <code>index.html?cliente=${cliente.id}</code></p>
+      <p>${times.length} time(s) &middot; ${camisetas} camiseta(s) &middot; Link: <code>${escaparHtml(comOrg("index.html?cliente=" + cliente.id))}</code></p>
     `;
 
     const botoes = document.createElement("div");
@@ -560,7 +560,7 @@ async function alternarClienteOculto(cliente, botao) {
   const ocultar = cliente.oculto !== true;
   botao.disabled = true;
   try {
-    await db.collection(COL_CLIENTES).doc(cliente.id).update({ oculto: ocultar });
+    await colOrg(COL_CLIENTES).doc(cliente.id).update({ oculto: ocultar });
   } catch (erro) {
     console.error(erro);
     botao.disabled = false;
@@ -606,7 +606,7 @@ function criarFormEdicaoCliente(cliente) {
     }
     btnSalvar.disabled = true;
     try {
-      await db.collection(COL_CLIENTES).doc(cliente.id).update({ nome, contato: inContato.value.trim() });
+      await colOrg(COL_CLIENTES).doc(cliente.id).update({ nome, contato: inContato.value.trim() });
       if (estadoClientes[cliente.id]) estadoClientes[cliente.id].editando = false;
       renderizarClientesAdmin();
     } catch (erro) {
@@ -642,9 +642,9 @@ async function excluirCliente(cliente, qtdTimes) {
   }
   if (!confirm(`Excluir o cliente "${cliente.nome}"?`)) return;
   try {
-    await db.collection(COL_CLIENTES).doc(cliente.id).delete();
+    await colOrg(COL_CLIENTES).doc(cliente.id).delete();
     // Os preços do cliente vão junto (se falhar, não atrapalha).
-    db.collection(COL_PRECOS).doc(idDocPrecoCliente(cliente.id)).delete().catch(() => {});
+    colOrg(COL_PRECOS).doc(idDocPrecoCliente(cliente.id)).delete().catch(() => {});
   } catch (erro) {
     console.error(erro);
     alert("Erro ao excluir o cliente. Verifique as regras do Firestore (firestore.rules).");
@@ -692,7 +692,7 @@ elFormCriarTime.addEventListener("submit", async (ev) => {
   try {
     let idFinal = id;
     let sufixo = 2;
-    while ((await db.collection(COL_TIMES).doc(idFinal).get()).exists) {
+    while ((await colOrg(COL_TIMES).doc(idFinal).get()).exists) {
       idFinal = `${id}-${sufixo}`;
       sufixo++;
     }
@@ -706,7 +706,7 @@ elFormCriarTime.addEventListener("submit", async (ev) => {
       representanteTelefone: elRepFoneNovoTime ? elRepFoneNovoTime.value.trim() : ""
     };
     const foraDoPrivado = await gravarAcessoDoTime(idFinal, acesso);
-    await db.collection(COL_TIMES).doc(idFinal).set({
+    await colOrg(COL_TIMES).doc(idFinal).set({
       nome,
       ...(foraDoPrivado ? acesso : {}),
       // Cliente dono do pedido ("" = ainda sem cliente).
@@ -742,7 +742,7 @@ const migracaoAcessoTentada = {};   // timeId -> true (uma tentativa por sessão
 let avisoRegrasAcessoMostrado = false;
 
 function refAcessoDoTime(timeId) {
-  return db.collection(COL_TIMES).doc(timeId).collection("privado").doc("acesso");
+  return colOrg(COL_TIMES).doc(timeId).collection("privado").doc("acesso");
 }
 
 function mesclarAcessoDoTime(timeId) {
@@ -793,13 +793,27 @@ async function migrarAcessoDoTime(timeId, dados) {
   const apagar = {};
   tem.forEach((c) => (apagar[c] = firebase.firestore.FieldValue.delete()));
   try {
-    await db.collection(COL_TIMES).doc(timeId).update(apagar);
+    await colOrg(COL_TIMES).doc(timeId).update(apagar);
   } catch (erro) {
     console.warn("Falha ao limpar o acesso público do time:", erro);
   }
 }
 
+// Modo orgs: um ouvinte por time (a leitura em grupo de "privado" pegaria
+// todas as empresas, e as regras só deixam ler o da própria).
+const ouvintesAcessoTime = {};
+function escutarAcessoDoTime(timeId) {
+  if (!MODO_ORGS || window.PAINEL_RESTRITO || ouvintesAcessoTime[timeId]) return;
+  ouvintesAcessoTime[timeId] = refAcessoDoTime(timeId).onSnapshot((doc) => {
+    if (!doc.exists) return;
+    acessoDosTimes[timeId] = doc.data();
+    mesclarAcessoDoTime(timeId);
+    if (timesCarregados) renderizarTimesAdmin();
+  }, (erro) => console.warn("Erro ao ler o acesso privado do time:", erro));
+}
+
 function escutarAcessoDosTimes() {
+  if (MODO_ORGS) return; // ver escutarAcessoDoTime
   db.collectionGroup("privado").onSnapshot(
     (snap) => {
       snap.forEach((doc) => {
@@ -821,7 +835,7 @@ function escutarAcessoDosTimes() {
 function escutarTimes() {
   // A máquina da nuvem não lê o privado (nem precisa da senha).
   if (!window.PAINEL_RESTRITO) escutarAcessoDosTimes();
-  db.collection(COL_TIMES)
+  colOrg(COL_TIMES)
     .orderBy("nome")
     .onSnapshot(
       (snap) => {
@@ -834,6 +848,7 @@ function escutarTimes() {
           } else {
             estadoTimes[doc.id].time = doc.data();
           }
+          escutarAcessoDoTime(doc.id);
           migrarAcessoDoTime(doc.id, doc.data());
           mesclarAcessoDoTime(doc.id);
         });
@@ -859,7 +874,7 @@ function aplicarFechamentoAutomatico() {
     if (novo) {
       estadoTimes[timeId].time.statusPedido = novo;
       estadoTimes[timeId].time.fechado = true;
-      db.collection(COL_TIMES).doc(timeId).update({
+      colOrg(COL_TIMES).doc(timeId).update({
         statusPedido: novo,
         fechado: true,
         fechadoEm: firebase.firestore.FieldValue.serverTimestamp()
@@ -869,7 +884,7 @@ function aplicarFechamentoAutomatico() {
 }
 
 function escutarAlunosDaTime(timeId) {
-  db.collection(COL_TIMES)
+  colOrg(COL_TIMES)
     .doc(timeId)
     .collection("alunos")
     .where("excluido", "==", false)
@@ -1317,7 +1332,7 @@ function renderizarTimeAberto(timeId) {
   topo.appendChild(voltar);
   const verPagina = document.createElement("a");
   verPagina.className = "botao-link";
-  verPagina.href = "time.html?id=" + encodeURIComponent(timeId);
+  verPagina.href = comOrg("time.html?id=" + encodeURIComponent(timeId));
   verPagina.target = "_blank";
   verPagina.rel = "noopener";
   verPagina.innerHTML = "Ver a página do pedido " + icone("arrow-up-right");
@@ -1747,7 +1762,7 @@ function criarLinhaAlunoAdmin(timeId, time, aluno, idsAchados) {
     btnResolver.textContent = aluno.ajusteProposto ? "Dispensar" : "Resolver";
     btnResolver.title = "Marcar como resolvido sem aplicar a sugestão";
     btnResolver.onclick = () => {
-      db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
+      colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
         ajusteSolicitado: false,
         ajusteProposto: firebase.firestore.FieldValue.delete(),
         ajusteContato: firebase.firestore.FieldValue.delete(),
@@ -1775,7 +1790,7 @@ function criarLinhaAlunoAdmin(timeId, time, aluno, idsAchados) {
       }
       window.open(url, "_blank");
       // Marca como avisado e remove o contato para o botão sumir.
-      db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
+      colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({
         ajusteContato: firebase.firestore.FieldValue.delete(),
         ajusteAvisadoEm: firebase.firestore.FieldValue.serverTimestamp()
       });
@@ -1788,7 +1803,7 @@ function criarLinhaAlunoAdmin(timeId, time, aluno, idsAchados) {
   btnExcluir.textContent = "Excluir";
   btnExcluir.onclick = () => {
     if (confirm(`Remover "${aluno.nome}"?`)) {
-      db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({ excluido: true });
+      colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update({ excluido: true });
     }
   };
   tdAcoes.appendChild(btnExcluir);
@@ -1815,9 +1830,9 @@ function valorConfigTime(timeId, campo) {
 // Endereço completo da página do pedido (para mandar ao representante).
 function urlPaginaDoTime(timeId) {
   try {
-    return new URL("time.html?id=" + encodeURIComponent(timeId), window.location.href).href;
+    return new URL(comOrg("time.html?id=" + encodeURIComponent(timeId)), window.location.href).href;
   } catch (e) {
-    return "time.html?id=" + encodeURIComponent(timeId);
+    return comOrg("time.html?id=" + encodeURIComponent(timeId));
   }
 }
 
@@ -1940,7 +1955,7 @@ function renderizarConfigTime(timeId) {
       };
       const foraDoPrivado = await gravarAcessoDoTime(timeId, acesso);
       const apagar = firebase.firestore.FieldValue.delete();
-      await db.collection(COL_TIMES).doc(timeId).update({
+      await colOrg(COL_TIMES).doc(timeId).update({
         nome: dados.nome,
         ...(foraDoPrivado ? acesso : { senha: apagar, representanteNome: apagar, representanteTelefone: apagar }),
         clienteId: dados.clienteId,
@@ -1987,7 +2002,7 @@ function renderizarConfigTime(timeId) {
   btnOcultar.onclick = async () => {
     btnOcultar.disabled = true;
     try {
-      await db.collection(COL_TIMES).doc(timeId).update({ oculto: time.oculto !== true });
+      await colOrg(COL_TIMES).doc(timeId).update({ oculto: time.oculto !== true });
     } catch (erro) {
       console.error(erro);
       btnOcultar.disabled = false;
@@ -2012,7 +2027,7 @@ function renderizarConfigTime(timeId) {
   btnPreco.onclick = async () => {
     btnPreco.disabled = true;
     try {
-      await db.collection(COL_TIMES).doc(timeId).update({ ocultarPreco: !precoOculto(time) });
+      await colOrg(COL_TIMES).doc(timeId).update({ ocultarPreco: !precoOculto(time) });
     } catch (erro) {
       console.error(erro);
       btnPreco.disabled = false;
@@ -2107,7 +2122,7 @@ function atualizarStatusPedido(timeId, novo) {
     estadoTimes[timeId].time.statusPedido = novo;
     estadoTimes[timeId].time.fechado = novo !== "aberto";
   }
-  db.collection(COL_TIMES).doc(timeId).update(dados)
+  colOrg(COL_TIMES).doc(timeId).update(dados)
     .catch((e) => console.error("Falha ao mudar status do pedido:", e));
 }
 
@@ -2131,7 +2146,7 @@ function aplicarAjuste(timeId, aluno) {
   CAMPOS_AJUSTE.forEach((c) => {
     if (p[c.key] !== undefined) dados[c.key] = p[c.key];
   });
-  db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update(dados)
+  colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update(dados)
     .catch((e) => {
       console.error(e);
       alert("Não foi possível aplicar o ajuste. Tente novamente.");
@@ -2341,7 +2356,7 @@ function criarCardKanban(timeId, statusId) {
 // ela vale para o pagamento online que o webhook confirmou, não para o que o
 // admin está registrando agora.
 function atualizarPagamento(timeId, alunoId, valor) {
-  const ref = db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId);
+  const ref = colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId);
   const apagar = firebase.firestore.FieldValue.delete();
   const semTaxa = {
     pagamentoBruto: apagar,
@@ -2391,7 +2406,7 @@ function previstoBadgeHtml(chave) {
 }
 
 function gravarPagamentoPrevisto(timeId, alunoId, chave) {
-  const ref = db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId);
+  const ref = colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId);
   return ref.update(chave
     ? { pagamentoPrevisto: chave, pagamentoPrevistoEm: firebase.firestore.FieldValue.serverTimestamp() }
     : { pagamentoPrevisto: firebase.firestore.FieldValue.delete(), pagamentoPrevistoEm: firebase.firestore.FieldValue.delete() });
@@ -2400,7 +2415,7 @@ function gravarPagamentoPrevisto(timeId, alunoId, chave) {
 // Sinal: valor que o pagante já deu (a camiseta segue em aberto, falta o
 // restante). Em branco/0 tira o sinal.
 function gravarSinal(timeId, alunoId, valor, forma) {
-  const ref = db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId);
+  const ref = colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId);
   const apagar = firebase.firestore.FieldValue.delete();
   return ref.update(valor > 0
     ? { pagamentoSinal: Math.round(valor * 100) / 100, pagamentoSinalForma: forma === "dinheiro" ? "dinheiro" : "pix", pagamentoSinalEm: firebase.firestore.FieldValue.serverTimestamp() }
@@ -4515,13 +4530,13 @@ async function excluirTime(timeId, time) {
 
   try {
     // Apaga a subcoleção de alunos em lote (o Firestore não faz isso sozinho).
-    const alunosSnap = await db.collection(COL_TIMES).doc(timeId).collection("alunos").get();
+    const alunosSnap = await colOrg(COL_TIMES).doc(timeId).collection("alunos").get();
     if (!alunosSnap.empty) {
       const lote = db.batch();
       alunosSnap.forEach((d) => lote.delete(d.ref));
       await lote.commit();
     }
-    await db.collection(COL_TIMES).doc(timeId).delete();
+    await colOrg(COL_TIMES).doc(timeId).delete();
     // Apaga os preços próprios do time junto, para não sobrar lixo (se
     // falhar, não atrapalha: o time já não existe).
     try {
@@ -4825,7 +4840,7 @@ function preencherCelulaVersaoAdmin(td, timeId, aluno) {
 
   td.appendChild(criarSeletorVersaoAluno(time, aluno, (valor, sel) => {
     sel.disabled = true;
-    db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
+    colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
       .update(camposVersaoAluno(valor))
       .catch((erro) => {
         console.error(erro);
@@ -4844,7 +4859,7 @@ function preencherCelulaProfAdmin(td, timeId, aluno) {
 
   td.appendChild(criarCheckProf(aluno, (valor, chk) => {
     chk.disabled = true;
-    db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
+    colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
       .update({ prof: valor })
       .catch((erro) => {
         console.error(erro);
@@ -4862,7 +4877,7 @@ function preencherCelulaSemAdmin(td, timeId, aluno) {
   td.appendChild(criarChavesSemElementos(aluno, (id, tirar, botao) => {
     botao.disabled = true;
     const firestore = firebase.firestore;
-    db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
+    colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id)
       .update({ ["sem." + id]: tirar ? true : firestore.FieldValue.delete() })
       .catch((erro) => {
         console.error(erro);
@@ -4940,7 +4955,7 @@ function editarAlunoAdmin(tr, timeId, aluno) {
         dados.ajusteResolvidoEm = firebase.firestore.FieldValue.serverTimestamp();
         dados.ajusteHistorico = firebase.firestore.FieldValue.arrayUnion({ tipo: "resolvido", em: Date.now() });
       }
-      await db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update(dados);
+      await colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(aluno.id).update(dados);
       // O onSnapshot dos alunos re-renderiza a lista automaticamente.
     } catch (erro) {
       console.error(erro);
@@ -5022,7 +5037,7 @@ function anexarPrecosAdmin() {
 }
 
 function escutarPrecos() {
-  db.collection(COL_PRECOS).onSnapshot(
+  colOrg(COL_PRECOS).onSnapshot(
     (snap) => {
       precosAdmin.time = {};
       precosAdmin.cliente = {};
@@ -5068,13 +5083,13 @@ async function migrarPrecosAntigos() {
       const p = precosLimpos(antigos[id]);
       // Se já existe o documento novo, ele é o que vale.
       if (!precosAdmin.time[id] && Object.keys(p).length > 0) {
-        lote.set(db.collection(COL_PRECOS).doc(idDocPrecoTime(id)), { precos: p, atualizadoEm: firebase.firestore.FieldValue.serverTimestamp() });
+        lote.set(colOrg(COL_PRECOS).doc(idDocPrecoTime(id)), { precos: p, atualizadoEm: firebase.firestore.FieldValue.serverTimestamp() });
       }
       if (estadoTimes[id] && Object.keys(p).length > 0) {
-        lote.update(db.collection(COL_TIMES).doc(id), { temPrecoEspecial: true });
+        lote.update(colOrg(COL_TIMES).doc(id), { temPrecoEspecial: true });
       }
     });
-    lote.update(db.collection("config").doc("geral"), {
+    lote.update(colOrg("config").doc("geral"), {
       precosPorTime: firebase.firestore.FieldValue.delete(),
       precosPorTurma: firebase.firestore.FieldValue.delete()
     });
@@ -5255,7 +5270,7 @@ function criarBlocoPrecosTime(timeId) {
 // antigo em config/geral, se ele ainda estiver lá.
 async function gravarPrecosEspeciais(tipo, id, mapa) {
   const ehTime = tipo === "time";
-  const ref = db.collection(COL_PRECOS).doc(ehTime ? idDocPrecoTime(id) : idDocPrecoCliente(id));
+  const ref = colOrg(COL_PRECOS).doc(ehTime ? idDocPrecoTime(id) : idDocPrecoCliente(id));
   const tem = Object.keys(mapa).length > 0;
   // O documento do time também guarda os preços por camiseta (porAluno):
   // só troca o campo `precos` e só apaga o documento quando não sobra nada.
@@ -5269,10 +5284,10 @@ async function gravarPrecosEspeciais(tipo, id, mapa) {
   }
   const dono = ehTime ? estadoTimes[id] : estadoClientes[id];
   if (dono) {
-    lote.update(db.collection(ehTime ? COL_TIMES : COL_CLIENTES).doc(id), { temPrecoEspecial: tem });
+    lote.update(colOrg(ehTime ? COL_TIMES : COL_CLIENTES).doc(id), { temPrecoEspecial: tem });
   }
   if (ehTime && mapaPrecosPorTime(configGeralAtual)[id]) {
-    lote.set(db.collection("config").doc("geral"), {
+    lote.set(colOrg("config").doc("geral"), {
       precosPorTime: { [id]: firebase.firestore.FieldValue.delete() },
       precosPorTurma: { [id]: firebase.firestore.FieldValue.delete() }
     }, { merge: true });
@@ -5284,7 +5299,7 @@ async function gravarPrecosEspeciais(tipo, id, mapa) {
 
 // Preço especial de UMA camiseta (valor = número, ou null para tirar).
 async function gravarPrecoAluno(timeId, alunoId, valor) {
-  await db.collection(COL_PRECOS).doc(idDocPrecoTime(timeId)).set({
+  await colOrg(COL_PRECOS).doc(idDocPrecoTime(timeId)).set({
     porAluno: { [alunoId]: valor == null ? firebase.firestore.FieldValue.delete() : valor },
     atualizadoEm: firebase.firestore.FieldValue.serverTimestamp()
   }, { merge: true });
@@ -5293,9 +5308,9 @@ async function gravarPrecoAluno(timeId, alunoId, valor) {
 // Apaga os preços próprios de um time excluído (o documento do time já não
 // existe, então só o de preços e o campo antigo).
 async function limparPrecosDoTime(timeId) {
-  await db.collection(COL_PRECOS).doc(idDocPrecoTime(timeId)).delete();
+  await colOrg(COL_PRECOS).doc(idDocPrecoTime(timeId)).delete();
   if (mapaPrecosPorTime(configGeralAtual)[timeId]) {
-    await db.collection("config").doc("geral").set({
+    await colOrg("config").doc("geral").set({
       precosPorTime: { [timeId]: firebase.firestore.FieldValue.delete() },
       precosPorTurma: { [timeId]: firebase.firestore.FieldValue.delete() }
     }, { merge: true });
@@ -5318,7 +5333,7 @@ function criarBlocoImagemTime(timeId, time) {
   chkMarca.onchange = () => {
     // Atualiza o estado local na hora e persiste o flag no time.
     if (estadoTimes[timeId]) estadoTimes[timeId].time.marcaDagua = chkMarca.checked;
-    db.collection(COL_TIMES).doc(timeId).update({ marcaDagua: chkMarca.checked })
+    colOrg(COL_TIMES).doc(timeId).update({ marcaDagua: chkMarca.checked })
       .then(() => renderizarTimesAdmin())
       .catch((e) => console.error("Falha ao salvar a marca d'água:", e));
   };
@@ -5378,7 +5393,7 @@ function criarLinhaImagemTime(timeId, time, cfg) {
     btnImg.textContent = "Enviando…";
     try {
       const url = await enviarImagemDrive(driveScriptUrl, timeId, file, cfg.tipo);
-      await db.collection(COL_TIMES).doc(timeId).update({ [cfg.campo]: url });
+      await colOrg(COL_TIMES).doc(timeId).update({ [cfg.campo]: url });
     } catch (e) {
       console.error(e);
       alert("Erro ao enviar a imagem: " + e.message);
@@ -5397,7 +5412,7 @@ function criarLinhaImagemTime(timeId, time, cfg) {
     btnRemover.textContent = cfg.labelRemover;
     btnRemover.onclick = () => {
       if (confirm(cfg.confirmRemover)) {
-        db.collection(COL_TIMES).doc(timeId)
+        colOrg(COL_TIMES).doc(timeId)
           .update({ [cfg.campo]: firebase.firestore.FieldValue.delete() });
       }
     };
@@ -5622,7 +5637,7 @@ elFormPix.addEventListener("submit", async (ev) => {
   };
 
   try {
-    await db.collection("config").doc("geral").set(dados, { merge: true });
+    await colOrg("config").doc("geral").set(dados, { merge: true });
     // Mantém o lucro do editor de tamanhos em dia com o novo preço de venda.
     precosPorGrupoAtual = precosPorGrupo;
     configGeralAtual = { ...configGeralAtual, ...dados };
@@ -5666,7 +5681,7 @@ elFormConfigGeral.addEventListener("submit", async (ev) => {
   };
 
   try {
-    await db.collection("config").doc("geral").set(dados, { merge: true });
+    await colOrg("config").doc("geral").set(dados, { merge: true });
     aplicarConfigGeral(dados);
     driveScriptUrl = dados.driveScriptUrl;
     mostrarMensagem(elMsgConfigGeral, "Configurações salvas.", "aviso");
@@ -6024,7 +6039,7 @@ elBtnSalvarTamanhos.addEventListener("click", async () => {
   }
 
   try {
-    await db.collection("config").doc("tamanhos").set({ grupos });
+    await colOrg("config").doc("tamanhos").set({ grupos });
     // Atualiza o estado local para refletir o que foi salvo (removidos os vazios).
     gruposTamanhoEdit = clonarGrupos(grupos);
     GRUPOS_TAMANHO = clonarGrupos(grupos);

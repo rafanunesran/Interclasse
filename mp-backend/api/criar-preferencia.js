@@ -5,7 +5,7 @@
 // times diferentes (um responsável com filhos em vários times). Sai uma
 // cobrança só, com um item por camiseta. O valor é calculado AQUI (a partir
 // do Firestore), nunca vem do cliente.
-const { db, admin, COL_TIMES } = require("../lib/firebase");
+const { db, admin, COL_TIMES, orgValida, baseDaOrg } = require("../lib/firebase");
 const { GRUPOS_PADRAO } = require("../lib/preco");
 const { paresDoPedido, carregarItens, registrarCobranca } = require("../lib/itens");
 const { setCors } = require("../lib/http");
@@ -20,6 +20,8 @@ module.exports = async (req, res) => {
     // da renomeação continuar funcionando até atualizar.
     const entrada = req.body || {};
     const retornoUrl = entrada.retornoUrl;
+    const org = orgValida((req.body || {}).org);
+    const base = baseDaOrg(org);
     const pares = paresDoPedido(entrada);
     if (pares.length === 0) {
       return res.status(400).json({ erro: "Informe as camisetas em `itens` ({ timeId, alunoId })." });
@@ -29,15 +31,15 @@ module.exports = async (req, res) => {
     }
 
     const [geralSnap, tamSnap] = await Promise.all([
-      db.collection("config").doc("geral").get(),
-      db.collection("config").doc("tamanhos").get()
+      base.collection("config").doc("geral").get(),
+      base.collection("config").doc("tamanhos").get()
     ]);
     const geral = geralSnap.exists ? geralSnap.data() : {};
     const grupos = tamSnap.exists && Array.isArray(tamSnap.data().grupos) ? tamSnap.data().grupos : GRUPOS_PADRAO;
 
     // Usa o preço do time (o geral, ou o personalizado dele, se houver).
     const { itens, total, erro, status } = await carregarItens({
-      db, colecao: COL_TIMES, pares, geral, grupos
+      db: base, colecao: COL_TIMES, pares, geral, grupos
     });
     if (erro) return res.status(status).json({ erro });
 
@@ -48,7 +50,7 @@ module.exports = async (req, res) => {
 
     // Uma cobrança, um item por camiseta: o pagador vê a lista no Mercado Pago.
     const { cobrancaId, referencia } = await registrarCobranca({
-      db, admin, itens, total, origem: "checkout-pro"
+      db: base, admin, org, itens, total, origem: "checkout-pro"
     });
 
     const corpo = {
@@ -93,7 +95,7 @@ module.exports = async (req, res) => {
 
     const lote = db.batch();
     itens.forEach((i) => lote.update(i.ref, { pagamentoMpPreferencia: String(pref.id || "") }));
-    lote.update(db.collection("cobrancas").doc(cobrancaId), { preferenciaId: String(pref.id || "") });
+    lote.update(base.collection("cobrancas").doc(cobrancaId), { preferenciaId: String(pref.id || "") });
     await lote.commit();
 
     return res.status(200).json({

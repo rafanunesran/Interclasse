@@ -24,7 +24,7 @@ const elMoldesCorte = document.getElementById("moldesCorte");
 function escutarMoldes() {
   if (moldesIniciado) return;
   moldesIniciado = true;
-  db.collection("config").doc("moldes").onSnapshot(
+  colOrg("config").doc("moldes").onSnapshot(
     (doc) => {
       const d = doc.exists ? doc.data() : {};
       moldesConfig = {
@@ -46,7 +46,7 @@ function moldeDe(pecaId, tamanho) {
 }
 
 async function gravarMoldes() {
-  await db.collection("config").doc("moldes").set(JSON.parse(JSON.stringify(moldesConfig)));
+  await colOrg("config").doc("moldes").set(JSON.parse(JSON.stringify(moldesConfig)));
 }
 
 // ---------------- Utilitários de envio (usados também no time e no editor) ----------------

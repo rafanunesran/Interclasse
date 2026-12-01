@@ -22,4 +22,16 @@ const db = admin.firestore();
 // já cadastrados no Firestore.
 const COL_TIMES = "turmas";
 
-module.exports = { admin, db, COL_TIMES };
+// Empresa (org): com o site em modo orgs, os dados de cada empresa ficam em
+// orgs/{org}/turmas, /config, /precos, /cobrancas... O site manda `org` no
+// corpo da cobrança; sem ele (site antigo), vale a raiz do banco.
+// Devolve onde chamar .collection(): o banco (raiz) ou o documento da org.
+function orgValida(org) {
+  return typeof org === "string" && /^[a-z0-9-]{2,40}$/.test(org) ? org : "";
+}
+function baseDaOrg(org) {
+  const o = orgValida(org);
+  return o ? db.collection("orgs").doc(o) : db;
+}
+
+module.exports = { admin, db, COL_TIMES, orgValida, baseDaOrg };

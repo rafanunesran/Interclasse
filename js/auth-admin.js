@@ -39,13 +39,45 @@ function papelConhecido(user) {
   return papelDaContaAtual.uid === user.uid ? papelDaContaAtual.papel : "";
 }
 
-// Carrega o papel do usuário (e aceita o convite pendente, se houver).
-async function carregarPapelDaConta(user) {
-  if (!user || user.isAnonymous) return "";
-  if (user.email === MASTER_EMAIL) return "dono";
+// Onde ficam os membros: por empresa (orgs/{org}/membros) no modo orgs, ou
+// na raiz (membros) antes da migração. Os convites ficam sempre na raiz
+// (convites/{email}), com o campo `org` dizendo para qual empresa são.
+function colMembros() {
+  return MODO_ORGS ? db.collection("orgs").doc(ORG_ID).collection("membros") : db.collection("membros");
+}
+
+const CHAVE_ORG_PAINEL = "interkicks.orgPainel";
+
+// Carrega o papel do usuário (e aceita o convite pendente, se houver). No
+// modo orgs também escolhe a empresa do painel (ORG_ID): a da pessoa, ou,
+// para a conta master, a do ?org= (guardada) ou a padrão.
+// Uma carga por conta: o painel e a equipe pedem ao mesmo tempo, e dois
+// aceites do mesmo convite em paralelo brigariam.
+const cargasDePapel = {};
+function carregarPapelDaConta(user) {
+  if (!user || user.isAnonymous) return Promise.resolve("");
+  const chave = user.uid + "|" + (user.emailVerified ? 1 : 0);
+  if (!cargasDePapel[chave]) cargasDePapel[chave] = carregarPapelDaContaAgora(user);
+  return cargasDePapel[chave];
+}
+
+async function carregarPapelDaContaAgora(user) {
+  if (user.email === MASTER_EMAIL) {
+    if (MODO_ORGS) {
+      try {
+        if (orgDoEndereco) localStorage.setItem(CHAVE_ORG_PAINEL, ORG_ID);
+        else ORG_ID = localStorage.getItem(CHAVE_ORG_PAINEL) || ORG_PADRAO;
+      } catch (e) { /* fica a do endereço */ }
+    }
+    return "dono";
+  }
   let papel = "";
   try {
-    const snap = await db.collection("membros").doc(user.uid).get();
+    if (MODO_ORGS) {
+      const u = await db.collection("usuarios").doc(user.uid).get();
+      if (u.exists && u.data().org) ORG_ID = u.data().org;
+    }
+    const snap = await colMembros().doc(user.uid).get();
     if (snap.exists) papel = String(snap.data().papel || "");
   } catch (e) {
     console.warn("Não foi possível ler o papel da conta:", e);
@@ -54,14 +86,17 @@ async function carregarPapelDaConta(user) {
     const email = user.email.toLowerCase();
     try {
       const convite = await db.collection("convites").doc(email).get();
-      if (convite.exists && PAPEIS_EQUIPE[convite.data().papel]) {
-        papel = convite.data().papel;
-        await db.collection("membros").doc(user.uid).set({
+      const dados = convite.exists ? convite.data() : null;
+      if (dados && PAPEIS_EQUIPE[dados.papel] && (!MODO_ORGS || dados.org)) {
+        if (MODO_ORGS) ORG_ID = dados.org;
+        papel = dados.papel;
+        await colMembros().doc(user.uid).set({
           email: user.email,
           papel,
           nome: user.displayName || "",
           criadoEm: firebase.firestore.FieldValue.serverTimestamp()
         });
+        if (MODO_ORGS) await db.collection("usuarios").doc(user.uid).set({ org: ORG_ID, email: user.email });
         await db.collection("convites").doc(email).delete().catch(() => {});
       }
     } catch (e) {

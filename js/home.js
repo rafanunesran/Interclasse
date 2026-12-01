@@ -49,7 +49,7 @@ async function carregarInicio() {
 
     const [clientes, snap] = await Promise.all([
       carregarClientes(),
-      db.collection(COL_TIMES).orderBy("nome").get()
+      colOrg(COL_TIMES).orderBy("nome").get()
     ]);
     // Pedidos finalizados, cancelados ou ocultos estão arquivados, e os ocultados pelo Super Admin
     // (o time ou o cliente dele) também não aparecem aqui. O link direto do
@@ -179,7 +179,7 @@ function corDoTime(texto) {
 function criarCardProduto(time) {
   const item = document.createElement("a");
   item.className = "produto-card";
-  item.href = "time.html?id=" + encodeURIComponent(time.id);
+  item.href = comOrg("time.html?id=" + encodeURIComponent(time.id));
 
   const statusId = statusPedidoDe(time);
   const status = `<span class="badge ${classeBadgeStatus(statusId)}">${escaparHtml(labelStatus(statusId))}</span>`;
@@ -251,7 +251,7 @@ if (elBtnPagarCarrinho) {
     if (itens.length === 0) return;
     // O pagamento mora na página do time; `?carrinho=1` abre direto nele.
     window.location.href =
-      "time.html?id=" + encodeURIComponent(itens[0].timeId) + "&carrinho=1";
+      comOrg("time.html?id=" + encodeURIComponent(itens[0].timeId) + "&carrinho=1");
   });
 }
 

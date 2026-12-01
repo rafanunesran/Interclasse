@@ -70,6 +70,26 @@ O painel administrativo usa o **login do Firebase Authentication** (e-mail/senha
 5. Cada representante cadastra os alunos e confere a lista (o site avisa se houver números de camiseta duplicados). O representante pode definir uma **data limite para pagamento**: ao passar dessa data, o pedido **fecha automaticamente**. Se não definir data, o time fica **Aberto** até o Super Admin fechar/avançar o status.
 6. No painel admin, acompanhe o status de todos os times (use o seletor **Cliente** no topo para ver um cliente por vez e a caixa **🔎 Buscar** para achar um pedido pelo time, pelo nome do estudante ou pelo apelido da camiseta). Faltou alguém na lista? O botão **+ Adicionar camiseta** (time aberto → aba Lista) resolve na hora, mesmo com o pedido fechado. Ao encerrar o **pagamento do 1º lote**, a lista se separa entre o que foi pago (vai para a produção) e o que não foi (fica em aberto). Clique em **Exportar CSV de produção** para baixar, num arquivo só, as camisetas pagas de todos os times no padrão do programa de impressão.
 
+## Empresas (dados separados por empresa)
+
+Para vender o sistema a outras empresas, os dados de cada uma ficam separados em
+`orgs/{id}/...` no Firestore (`turmas`, `clientes`, `config`, `precos`, `producao`,
+`movimentacoes`, `trabalhos`, `cobrancas` e a equipe em `membros`). As regras
+(`adminDe(org)`, `producaoDe(org)`) só deixam cada equipe mexer na própria empresa.
+
+- **Hoje isso está ligado só no ambiente de teste** (`MODO_ORGS` em `js/firebase-config.js`).
+  A produção continua com os dados na raiz até o dia da migração.
+- A empresa vem do `?org=` do endereço (os links gerados pelo painel já levam). Sem `?org=`,
+  vale a empresa padrão (`interkicks`), então os links antigos continuam abrindo.
+- No painel, cada pessoa da equipe cai na própria empresa. A conta master vê o card
+  **Configurações → Empresas**: cria empresas (com convite de Dono) e abre o painel de cada uma.
+- O backend do Mercado Pago recebe `org` na cobrança e grava em `orgs/{org}/cobrancas`
+  (referência `lote:<org>:<id>`); cobranças antigas (`lote:<id>`) continuam valendo.
+- A geração na nuvem manda o trabalho como `<org>__<id>`.
+
+Testes: `tools/testes-regras` (`npm test` para as regras, `npm run e2e` para o teste de
+ponta a ponta no emulador).
+
 ## Equipe (quem entra no painel)
 
 Além da conta principal (`MASTER_EMAIL`), outras pessoas podem entrar no Super Admin com

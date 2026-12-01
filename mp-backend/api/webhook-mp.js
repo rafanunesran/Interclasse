@@ -6,7 +6,7 @@
 // desconta do recebimento) e o valor líquido, para o Financeiro mostrar
 // quanto de fato entrou na conta e não só o preço da camiseta.
 const crypto = require("crypto");
-const { db, admin, COL_TIMES } = require("../lib/firebase");
+const { db, admin, COL_TIMES, orgValida, baseDaOrg } = require("../lib/firebase");
 
 module.exports = async (req, res) => {
   try {
@@ -94,7 +94,7 @@ module.exports = async (req, res) => {
 
         const lote = db.batch();
         alvo.itens.forEach((item, i) => {
-          const ref = db.collection(COL_TIMES).doc(item.timeId)
+          const ref = baseDaOrg(alvo.org).collection(COL_TIMES).doc(item.timeId)
             .collection("alunos").doc(item.alunoId);
           const parte = rateio ? rateio[i] : null;
           const apagar = admin.firestore.FieldValue.delete();
@@ -112,7 +112,7 @@ module.exports = async (req, res) => {
           });
         });
         if (alvo.cobrancaId) {
-          lote.update(db.collection("cobrancas").doc(alvo.cobrancaId), {
+          lote.update(baseDaOrg(alvo.org).collection("cobrancas").doc(alvo.cobrancaId), {
             status: "paga",
             valorBruto: valores ? valores.bruto : admin.firestore.FieldValue.delete(),
             taxa: valores ? valores.taxa : admin.firestore.FieldValue.delete(),
@@ -147,9 +147,13 @@ async function resolverCobranca(externalReference) {
   const ref = String(externalReference);
 
   if (ref.startsWith("lote:")) {
-    const cobrancaId = ref.slice("lote:".length);
-    if (!cobrancaId) return null;
-    const snap = await db.collection("cobrancas").doc(cobrancaId).get();
+    // "lote:<org>:<id>" (empresa) ou "lote:<id>" (raiz, antes das empresas).
+    const resto = ref.slice("lote:".length);
+    const partes = resto.split(":");
+    const org = partes.length === 2 ? orgValida(partes[0]) : "";
+    const cobrancaId = partes.length === 2 ? partes[1] : resto;
+    if (!cobrancaId || (partes.length === 2 && !org)) return null;
+    const snap = await baseDaOrg(org).collection("cobrancas").doc(cobrancaId).get();
     if (!snap.exists) {
       console.warn("Cobrança não encontrada:", cobrancaId);
       return null;
@@ -162,18 +166,18 @@ async function resolverCobranca(externalReference) {
       const itens = dados.itens
         .filter((i) => i && typeof i.timeId === "string" && typeof i.alunoId === "string")
         .map((i) => ({ timeId: i.timeId, alunoId: i.alunoId, valor: Number(i.valor) || 0 }));
-      return { itens, cobrancaId };
+      return { itens, cobrancaId, org };
     }
 
     // Cobranças gravadas antes do carrinho entre times: um time só.
     const alunoIds = Array.isArray(dados.alunoIds) ? dados.alunoIds.filter((x) => typeof x === "string") : [];
     const itens = dados.timeId ? alunoIds.map((alunoId) => ({ timeId: dados.timeId, alunoId })) : [];
-    return { itens, cobrancaId };
+    return { itens, cobrancaId, org };
   }
 
   const [timeId, alunoId] = ref.split("__");
   if (!timeId || !alunoId) return null;
-  return { itens: [{ timeId, alunoId }], cobrancaId: null };
+  return { itens: [{ timeId, alunoId }], cobrancaId: null, org: "" };
 }
 
 // Consulta um pagamento no MP só para pegar bruto/taxa/líquido. Usada quando o

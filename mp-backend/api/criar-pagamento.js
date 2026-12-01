@@ -2,7 +2,7 @@
 // Chamado pelo site quando o usuário clica em "Pagar (PIX)". Cria uma cobrança
 // PIX no Mercado Pago (Payments API) e devolve o QR Code + o "copia e cola".
 // O valor é calculado AQUI (a partir do Firestore), não confiando no cliente.
-const { db, admin, COL_TIMES } = require("../lib/firebase");
+const { db, admin, COL_TIMES, orgValida, baseDaOrg } = require("../lib/firebase");
 const { GRUPOS_PADRAO } = require("../lib/preco");
 const { paresDoPedido, carregarItens, registrarCobranca } = require("../lib/itens");
 const { setCors } = require("../lib/http");
@@ -16,21 +16,23 @@ module.exports = async (req, res) => {
     // "turmaId" é o nome antigo do campo; aceito para o site publicado antes
     // da renomeação continuar funcionando até atualizar.
     const corpo = req.body || {};
+    const org = orgValida((req.body || {}).org);
+    const base = baseDaOrg(org);
     const pares = paresDoPedido(corpo);
     if (pares.length === 0) {
       return res.status(400).json({ erro: "Informe as camisetas em `itens` ({ timeId, alunoId })." });
     }
 
     const [geralSnap, tamSnap] = await Promise.all([
-      db.collection("config").doc("geral").get(),
-      db.collection("config").doc("tamanhos").get()
+      base.collection("config").doc("geral").get(),
+      base.collection("config").doc("tamanhos").get()
     ]);
     const geral = geralSnap.exists ? geralSnap.data() : {};
     const grupos = tamSnap.exists && Array.isArray(tamSnap.data().grupos) ? tamSnap.data().grupos : GRUPOS_PADRAO;
 
     // Usa o preço do time (o geral, ou o personalizado dele, se houver).
     const { itens, total, erro, status } = await carregarItens({
-      db, colecao: COL_TIMES, pares, geral, grupos
+      db: base, colecao: COL_TIMES, pares, geral, grupos
     });
     if (erro) return res.status(status).json({ erro });
 
@@ -45,7 +47,7 @@ module.exports = async (req, res) => {
 
     // Uma cobrança só, com a lista de camisetas guardada para o webhook.
     const { cobrancaId, referencia } = await registrarCobranca({
-      db, admin, itens, total, origem: "pix-direto"
+      db: base, admin, org, itens, total, origem: "pix-direto"
     });
     const descricao = itens.length === 1
       ? `Camiseta interclasse - ${itens[0].aluno.nome || ""}`.trim()
@@ -83,7 +85,7 @@ module.exports = async (req, res) => {
     // pelo webhook).
     const lote = db.batch();
     itens.forEach((i) => lote.update(i.ref, { pagamentoMpId: String(pg.id) }));
-    lote.update(db.collection("cobrancas").doc(cobrancaId), { pagamentoId: String(pg.id) });
+    lote.update(base.collection("cobrancas").doc(cobrancaId), { pagamentoId: String(pg.id) });
     await lote.commit();
 
     return res.status(200).json({

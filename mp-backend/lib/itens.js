@@ -81,7 +81,7 @@ async function carregarItens({ db, colecao, pares, geral: geralBase, grupos }) {
 // vai no `external_reference` do Mercado Pago. O webhook volta por aqui para
 // saber quem marcar como pago: a referência do MP é curta demais para levar
 // uma lista de ids, então ela leva só o id deste documento.
-async function registrarCobranca({ db, admin, itens, total, origem }) {
+async function registrarCobranca({ db, admin, itens, total, origem, org }) {
   const times = [...new Set(itens.map((i) => i.timeId))];
   const doc = await db.collection("cobrancas").add({
     // Cada camiseta com o seu time: uma cobrança pode atravessar times.
@@ -94,7 +94,8 @@ async function registrarCobranca({ db, admin, itens, total, origem }) {
     status: "aberta",
     criadaEm: admin.firestore.FieldValue.serverTimestamp()
   });
-  return { cobrancaId: doc.id, referencia: `lote:${doc.id}` };
+  // Com empresa: "lote:<org>:<id>" (o webhook acha a cobrança na org certa).
+  return { cobrancaId: doc.id, referencia: org ? `lote:${org}:${doc.id}` : `lote:${doc.id}` };
 }
 
 module.exports = { MAX_ITENS, paresDoPedido, carregarItens, registrarCobranca };

@@ -2,6 +2,60 @@
 // FUNÇÕES E DADOS COMPARTILHADOS
 // ============================================================
 
+// ---------------- Empresa (org) ----------------
+// Cada empresa que usa o sistema é uma "org": os dados dela ficam em
+// orgs/{ORG_ID}/turmas, /clientes, /config... (MODO_ORGS, em
+// js/firebase-config.js). Sem MODO_ORGS (produção antes da migração), tudo
+// continua na raiz do banco como sempre esteve.
+//
+// Qual org: o ?org= do endereço; sem ele, a org padrão (a empresa original,
+// para os links já compartilhados continuarem funcionando). No painel, a org
+// vem do cadastro da pessoa (ver carregarPapelDaConta em js/auth-admin.js).
+const ORG_PADRAO = "interkicks";
+let ORG_ID = (function () {
+  try {
+    const p = new URLSearchParams(window.location.search).get("org");
+    if (p && /^[a-z0-9-]{2,40}$/.test(p)) return p;
+  } catch (e) { /* segue a padrão */ }
+  return ORG_PADRAO;
+})();
+const orgDoEndereco = ORG_ID !== ORG_PADRAO;
+
+// Coleção de dados da empresa (turmas, clientes, config, precos, producao,
+// movimentacoes, trabalhos, cobrancas).
+function colOrg(nome) {
+  return MODO_ORGS ? db.collection("orgs").doc(ORG_ID).collection(nome) : db.collection(nome);
+}
+
+// Acrescenta ?org= a um endereço do site quando a org não é a padrão (e
+// ?ambiente= fora da produção, para o link mandado a alguém abrir no mesmo
+// ambiente de teste).
+function comOrg(url) {
+  const levaOrg = MODO_ORGS && ORG_ID !== ORG_PADRAO;
+  const levaAmbiente = typeof AMBIENTE !== "undefined" && AMBIENTE !== "producao";
+  if (!levaOrg && !levaAmbiente) return url;
+  try {
+    const u = new URL(url, window.location.href);
+    if (levaOrg) u.searchParams.set("org", ORG_ID);
+    if (levaAmbiente) u.searchParams.set("ambiente", AMBIENTE);
+    return /^https?:/.test(url) ? u.href : u.pathname.split("/").pop() + u.search + u.hash;
+  } catch (e) {
+    return url + (url.includes("?") ? "&" : "?") + (levaOrg ? "org=" + encodeURIComponent(ORG_ID) : "ambiente=" + AMBIENTE);
+  }
+}
+
+// Links fixos das páginas (Início, Todos os times...) levam a org junto.
+if (typeof document !== "undefined") {
+  const levarOrgNosLinks = () => {
+    if (!MODO_ORGS || ORG_ID === ORG_PADRAO) return; // o ambiente já fica guardado no navegador
+    document.querySelectorAll('a[href^="index.html"], a[href^="time.html"]').forEach((a) => {
+      a.setAttribute("href", comOrg(a.getAttribute("href")));
+    });
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", levarOrgNosLinks);
+  else levarOrgNosLinks();
+}
+
 // Nome da coleção dos times no Firestore. O produto chama de "time" o que
 // antes se chamava "turma"; a coleção continua com o nome antigo ("turmas")
 // para não quebrar os dados já cadastrados — só o nome interno ficou para trás.
@@ -66,7 +120,7 @@ function clonarGrupos(grupos) {
 // GRUPOS_TAMANHO / TODOS_TAMANHOS. Em caso de erro, mantém o padrão.
 async function carregarTamanhos() {
   try {
-    const doc = await db.collection("config").doc("tamanhos").get();
+    const doc = await colOrg("config").doc("tamanhos").get();
     const grupos = doc.exists ? doc.data().grupos : null;
     if (Array.isArray(grupos) && grupos.length > 0) {
       GRUPOS_TAMANHO = clonarGrupos(grupos);
@@ -80,7 +134,7 @@ async function carregarTamanhos() {
 // Lê as configurações gerais (config/geral). Retorna {} se não existir.
 async function carregarConfigGeral() {
   try {
-    const doc = await db.collection("config").doc("geral").get();
+    const doc = await colOrg("config").doc("geral").get();
     return doc.exists ? doc.data() : {};
   } catch (erro) {
     console.warn("Não foi possível carregar as configurações gerais.", erro);
@@ -210,7 +264,7 @@ function clienteIdDoTime(time) {
 // Devolve [] se não houver nenhum (o site funciona sem clientes cadastrados).
 async function carregarClientes() {
   try {
-    const snap = await db.collection(COL_CLIENTES).get();
+    const snap = await colOrg(COL_CLIENTES).get();
     return snap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR"));
@@ -408,7 +462,7 @@ async function carregarPrecosEspeciais(cfg, times) {
   if (typeof cfg._clienteDoTime !== "function") cfg._clienteDoTime = cfg._clienteDoTime || {};
   const ler = async (docId) => {
     try {
-      const doc = await db.collection(COL_PRECOS).doc(docId).get();
+      const doc = await colOrg(COL_PRECOS).doc(docId).get();
       return doc.exists ? doc.data() : null;
     } catch (e) {
       return null;
@@ -522,7 +576,7 @@ function lerQuantidadeCamisetas(input) {
 // o mesmo `grupoIguais`, para o número repetido entre elas não ser apontado
 // como duplicado.
 function cadastrarCamisetasIguais(timeId, dados, quantidade) {
-  const col = db.collection(COL_TIMES).doc(timeId).collection("alunos");
+  const col = colOrg(COL_TIMES).doc(timeId).collection("alunos");
   const qtd = Math.max(1, Math.min(QTD_CAMISETAS_IGUAIS_MAX, Number(quantidade) || 1));
   const doc = { ...dados, excluido: false, criadoEm: firebase.firestore.FieldValue.serverTimestamp() };
   if (qtd === 1) return col.add(doc);
@@ -1528,7 +1582,7 @@ async function revalidarItens(cfg, lista) {
   await Promise.all(
     [...new Set(itens.map((i) => i.timeId))].map(async (timeId) => {
       try {
-        const doc = await db.collection(COL_TIMES).doc(timeId).get();
+        const doc = await colOrg(COL_TIMES).doc(timeId).get();
         times[timeId] = doc.exists ? doc.data() : null;
       } catch (e) {
         times[timeId] = undefined; // erro de leitura: mantém o item como está
@@ -1551,7 +1605,7 @@ async function revalidarItens(cfg, lista) {
 
       let aluno = null;
       try {
-        const doc = await db.collection(COL_TIMES).doc(item.timeId)
+        const doc = await colOrg(COL_TIMES).doc(item.timeId)
           .collection("alunos").doc(item.alunoId).get();
         aluno = doc.exists ? doc.data() : null;
       } catch (e) {
@@ -1611,8 +1665,8 @@ function itensDaCobranca(texto) {
 function linkCobranca(itens, base) {
   const lista = itens || [];
   if (lista.length === 0) return "";
-  const caminho = "time.html?id=" + encodeURIComponent(lista[0].timeId) +
-    "&cobrar=" + encodeURIComponent(textoCobranca(lista));
+  const caminho = comOrg("time.html?id=" + encodeURIComponent(lista[0].timeId) +
+    "&cobrar=" + encodeURIComponent(textoCobranca(lista)));
   try {
     return new URL(caminho, base || window.location.href).href;
   } catch (e) {

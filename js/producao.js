@@ -94,7 +94,7 @@ function escutarLevas() {
   if (prodLevasIniciado || !elListaLevas) return;
   prodLevasIniciado = true;
 
-  db.collection(COL_PRODUCAO)
+  colOrg(COL_PRODUCAO)
     .orderBy("criadaEmMs", "desc")
     .onSnapshot(
       (snap) => {
@@ -133,7 +133,7 @@ function escutarLevas() {
 }
 
 function escutarItensDaLeva(levaId) {
-  prodItensUnsub[levaId] = db.collection(COL_PRODUCAO)
+  prodItensUnsub[levaId] = colOrg(COL_PRODUCAO)
     .doc(levaId)
     .collection(SUB_ITENS_PRODUCAO)
     .onSnapshot(
@@ -216,7 +216,7 @@ function sincronizarLotesNosAlunos() {
   for (let i = 0; i < gravar.length; i += 400) {
     const lote = db.batch();
     gravar.slice(i, i + 400).forEach(({ timeId, alunoId, exp }) => {
-      lote.update(db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId), {
+      lote.update(colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(alunoId), {
         loteProducao: exp || firebase.firestore.FieldValue.delete()
       });
     });
@@ -540,7 +540,7 @@ function renderizarListaLevas() {
     });
     sel.value = statusId;
     sel.onchange = () =>
-      db.collection(COL_PRODUCAO).doc(leva.id).update({
+      colOrg(COL_PRODUCAO).doc(leva.id).update({
         status: sel.value,
         atualizadaEm: firebase.firestore.FieldValue.serverTimestamp()
       });
@@ -778,7 +778,7 @@ function criarBlocoModelo(leva, grupo) {
           return;
         }
       }
-      db.collection(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).doc(item.id)
+      colOrg(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).doc(item.id)
         .update({ modelo: novo })
         .catch((e) => {
           console.error(e);
@@ -799,7 +799,7 @@ function criarBlocoModelo(leva, grupo) {
     btnTirar.className = "perigo";
     btnTirar.textContent = "Tirar da leva";
     btnTirar.onclick = () => {
-      db.collection(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).doc(item.id).delete()
+      colOrg(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).doc(item.id).delete()
         .catch((e) => {
           console.error(e);
           alert("Não foi possível tirar a camiseta da leva.");
@@ -1014,7 +1014,7 @@ function interpretarListaAvulsa(texto) {
 }
 
 async function gravarAvulsos(levaId, modelo, itens) {
-  const col = db.collection(COL_PRODUCAO).doc(levaId).collection(SUB_ITENS_PRODUCAO);
+  const col = colOrg(COL_PRODUCAO).doc(levaId).collection(SUB_ITENS_PRODUCAO);
   const lote = db.batch();
   itens.forEach((i) => {
     lote.set(col.doc(), {
@@ -1028,7 +1028,7 @@ async function gravarAvulsos(levaId, modelo, itens) {
     });
   });
   await lote.commit();
-  await db.collection(COL_PRODUCAO).doc(levaId).update({
+  await colOrg(COL_PRODUCAO).doc(levaId).update({
     atualizadaEm: firebase.firestore.FieldValue.serverTimestamp()
   });
 }
@@ -1040,7 +1040,7 @@ function editarAvulso(leva, item) {
   if (numero === null) return;
   const tamanho = window.prompt(`Tamanho (${TODOS_TAMANHOS.join(", ")}):`, item.tamanho || "");
   if (tamanho === null) return;
-  db.collection(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).doc(item.id)
+  colOrg(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).doc(item.id)
     .update({
       nome: nome.trim(),
       nomeCamiseta: nome.trim(),
@@ -1078,11 +1078,11 @@ async function criarLeva(nome, observacao) {
   const base = slugify(nome) || "leva";
   let id = base;
   let sufixo = 2;
-  while ((await db.collection(COL_PRODUCAO).doc(id).get()).exists) {
+  while ((await colOrg(COL_PRODUCAO).doc(id).get()).exists) {
     id = `${base}-${sufixo}`;
     sufixo++;
   }
-  await db.collection(COL_PRODUCAO).doc(id).set({
+  await colOrg(COL_PRODUCAO).doc(id).set({
     nome,
     observacao: observacao || "",
     status: STATUS_LOTE[0].id,
@@ -1100,7 +1100,7 @@ function renomearLeva(leva) {
   if (!limpo) return;
   const observacao = window.prompt("Observação (opcional):", leva.observacao || "");
   if (observacao === null) return;
-  db.collection(COL_PRODUCAO).doc(leva.id)
+  colOrg(COL_PRODUCAO).doc(leva.id)
     .update({ nome: limpo, observacao: observacao.trim() })
     .catch((e) => {
       console.error(e);
@@ -1115,7 +1115,7 @@ async function excluirLeva(leva, qtd) {
     `As camisetas avulsas desta leva são apagadas de vez.`
   )) return;
   try {
-    const snap = await db.collection(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).get();
+    const snap = await colOrg(COL_PRODUCAO).doc(leva.id).collection(SUB_ITENS_PRODUCAO).get();
     // O Firestore não apaga subcoleção sozinho: vai em lotes de 400 documentos.
     const docs = snap.docs;
     for (let i = 0; i < docs.length; i += 400) {
@@ -1123,7 +1123,7 @@ async function excluirLeva(leva, qtd) {
       docs.slice(i, i + 400).forEach((d) => lote.delete(d.ref));
       await lote.commit();
     }
-    await db.collection(COL_PRODUCAO).doc(leva.id).delete();
+    await colOrg(COL_PRODUCAO).doc(leva.id).delete();
   } catch (erro) {
     console.error(erro);
     alert("Erro ao excluir a leva. Tente novamente.");
@@ -1488,7 +1488,7 @@ async function enviarSelecaoParaProducao() {
   )) return;
 
   try {
-    const col = db.collection(COL_PRODUCAO).doc(levaId).collection(SUB_ITENS_PRODUCAO);
+    const col = colOrg(COL_PRODUCAO).doc(levaId).collection(SUB_ITENS_PRODUCAO);
     for (let i = 0; i < itens.length; i += 400) {
       const lote = db.batch();
       itens.slice(i, i + 400).forEach(({ timeId, alunoId, aluno, time }) => {
@@ -1518,7 +1518,7 @@ async function enviarSelecaoParaProducao() {
       });
       await lote.commit();
     }
-    await db.collection(COL_PRODUCAO).doc(levaId).update({
+    await colOrg(COL_PRODUCAO).doc(levaId).update({
       atualizadaEm: firebase.firestore.FieldValue.serverTimestamp()
     });
     selecaoProducao.clear();

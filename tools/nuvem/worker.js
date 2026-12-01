@@ -152,7 +152,10 @@ function nomeDoLote(nomeBase) {
 }
 
 async function principal() {
-  const id = ENV.TRABALHO;
+  // "<org>__<id>" quando o trabalho é de uma empresa (orgs/{org}/trabalhos).
+  const [org, id] = String(ENV.TRABALHO || "").includes("__")
+    ? String(ENV.TRABALHO).split("__")
+    : ["", ENV.TRABALHO];
   if (!id) throw new Error("Falta TRABALHO.");
   fs.mkdirSync(SAIDA, { recursive: true });
   let srv = null;
@@ -174,10 +177,10 @@ async function principal() {
   });
 
   let logado = false;
-  const gravar = (dados) => pagina.evaluate(([i, d]) => db.collection(COL_TRABALHOS).doc(i).update(d), [id, dados]);
+  const gravar = (dados) => pagina.evaluate(([i, d]) => colOrg(COL_TRABALHOS).doc(i).update(d), [id, dados]);
   try {
     log("abrindo o site", site);
-    await pagina.goto(new URL("superadmin.html", site).href, { waitUntil: "load" });
+    await pagina.goto(new URL("superadmin.html" + (org ? "?org=" + encodeURIComponent(org) : ""), site).href, { waitUntil: "load" });
     await pagina.waitForFunction(() => typeof auth !== "undefined" && typeof executarTrabalhoNuvem === "function", null, { timeout: 120000 });
     await pagina.evaluate(async ([email, senha]) => {
       if (!auth.currentUser || auth.currentUser.email !== email) await auth.signInWithEmailAndPassword(email, senha);

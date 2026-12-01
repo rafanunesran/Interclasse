@@ -187,7 +187,7 @@ function escutarLayout() {
   if (layoutIniciado) return;
   layoutIniciado = true;
   escutarLogoEmpresa();
-  db.collection("config").doc("layout").onSnapshot(
+  colOrg("config").doc("layout").onSnapshot(
     (doc) => {
       // Enquanto há uma gravação pendente, a cópia local é a mais nova.
       if (salvarLayoutTimer) return;
@@ -267,7 +267,7 @@ function salvarLayout(imediato) {
   const gravar = async () => {
     salvarLayoutTimer = null;
     try {
-      await db.collection("config").doc("layout").set(limparParaFirestore(layoutConfig));
+      await colOrg("config").doc("layout").set(limparParaFirestore(layoutConfig));
       estadoSalvarLayout("✓ Salvo");
     } catch (e) {
       console.error(e);
@@ -293,7 +293,7 @@ function estadoSalvarLayout(texto) {
 let logoEmpresa = null;
 
 function escutarLogoEmpresa() {
-  db.collection("config").doc("geral").onSnapshot(
+  colOrg("config").doc("geral").onSnapshot(
     (doc) => {
       const antes = JSON.stringify(logoEmpresa);
       logoEmpresa = (doc.exists && doc.data().logoEmpresa) || null;
@@ -345,7 +345,7 @@ function renderizarLogoEmpresa() {
     if (!file) return;
     try {
       const dados = await enviarEpsComPrevia(file, "logo-empresa", 600);
-      await db.collection("config").doc("geral").set({ logoEmpresa: limparParaFirestore(dados) }, { merge: true });
+      await colOrg("config").doc("geral").set({ logoEmpresa: limparParaFirestore(dados) }, { merge: true });
       if (dados.semPrevia) alert("O logo foi enviado, mas a prévia não pôde ser desenhada. Ele aparece como uma caixa no editor.");
     } catch (e) {
       console.error(e);
@@ -358,7 +358,7 @@ function renderizarLogoEmpresa() {
   if (rem) {
     rem.onclick = async () => {
       if (!confirm("Remover o logo da empresa? As caixas de logo do layout ficam vazias até enviar outro.")) return;
-      await db.collection("config").doc("geral").update({ logoEmpresa: firebase.firestore.FieldValue.delete() });
+      await colOrg("config").doc("geral").update({ logoEmpresa: firebase.firestore.FieldValue.delete() });
     };
   }
 }
@@ -403,12 +403,12 @@ function renderizarPerfilCmyk() {
   const rem = el.querySelector('[data-perfil="remover"]');
   if (rem) rem.onclick = async () => {
     if (!confirm("Remover o perfil CMYK? As artes em PNG voltam a usar a fórmula simples.")) return;
-    await db.collection("config").doc("geral").update({ perfilCmyk: firebase.firestore.FieldValue.delete() });
+    await colOrg("config").doc("geral").update({ perfilCmyk: firebase.firestore.FieldValue.delete() });
   };
   const sel = el.querySelector('[data-perfil="intencao"]');
-  if (sel) sel.onchange = () => db.collection("config").doc("geral").set({ perfilCmyk: { ...perfilCmyk, intencao: sel.value, bpc: bpcDoPerfil(perfilCmyk) } }, { merge: true });
+  if (sel) sel.onchange = () => colOrg("config").doc("geral").set({ perfilCmyk: { ...perfilCmyk, intencao: sel.value, bpc: bpcDoPerfil(perfilCmyk) } }, { merge: true });
   const chkBpc = el.querySelector('[data-perfil="bpc"]');
-  if (chkBpc) chkBpc.onchange = () => db.collection("config").doc("geral").set({ perfilCmyk: { ...perfilCmyk, bpc: chkBpc.checked } }, { merge: true });
+  if (chkBpc) chkBpc.onchange = () => colOrg("config").doc("geral").set({ perfilCmyk: { ...perfilCmyk, bpc: chkBpc.checked } }, { merge: true });
 }
 
 async function enviarPerfilCmyk() {
@@ -435,7 +435,7 @@ async function enviarPerfilCmyk() {
     avisoProducao("Enviando o perfil…");
     const env = await enviarArquivoDrive(driveScriptUrl, arquivo, "perfil-cmyk");
     guardarArquivoDriveNoCache(env.partes, bytes);
-    await db.collection("config").doc("geral").set({
+    await colOrg("config").doc("geral").set({
       perfilCmyk: { partes: env.partes, nome, descricao: info.descricao, intencao: (perfilCmyk && perfilCmyk.intencao) || "perceptual", bpc: perfilCmyk ? bpcDoPerfil(perfilCmyk) : false }
     }, { merge: true });
   } catch (e) {
@@ -687,7 +687,7 @@ async function excluirVersaoTime(timeId, versao) {
     for (let i = 0; i < usam.length; i += 400) {
       const lote = db.batch();
       usam.slice(i, i + 400).forEach((a) =>
-        lote.update(db.collection(COL_TIMES).doc(timeId).collection("alunos").doc(a.id), camposVersaoAluno("")));
+        lote.update(colOrg(COL_TIMES).doc(timeId).collection("alunos").doc(a.id), camposVersaoAluno("")));
       await lote.commit();
     }
     const prod = limparParaFirestore(producaoDoTime(time));
@@ -964,7 +964,7 @@ function pendenciasProducao(time) {
 async function gravarProducaoTime(timeId, producao) {
   const limpo = limparParaFirestore(producao);
   if (estadoTimes[timeId]) estadoTimes[timeId].time.producao = limpo;
-  await db.collection(COL_TIMES).doc(timeId).update({ producao: limpo });
+  await colOrg(COL_TIMES).doc(timeId).update({ producao: limpo });
   agendarPreviaCliente(timeId); // prévia do cliente, se o time não tem imagens postadas
 }
 
@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261201a";
+const VERSAO_MOCKUP3D = "20261201b";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2311,7 +2311,7 @@ async function publicarPreviaCliente(timeId, opcoes) {
         : { id: v.id, nome: v.nome, ...(await gerarPreviaVariante(timeV, timeId, tam, `${pref}-${v.id}`, v.nome)), assinatura: ass });
     }
     if (versoes.length) previa.versoes = versoes;
-    await db.collection(COL_TIMES).doc(timeId).update({ previaCliente: previa });
+    await colOrg(COL_TIMES).doc(timeId).update({ previaCliente: previa });
     if (estadoTimes[timeId]) estadoTimes[timeId].time.previaCliente = previa;
   } catch (e) {
     console.error("Prévia do cliente:", e);
@@ -2786,7 +2786,7 @@ async function gravarArteCliente(clienteId, arte) {
   if (a.layoutAjustes && !Object.keys(a.layoutAjustes).length) delete a.layoutAjustes;
   if (a.elementosExtras && !Object.keys(a.elementosExtras).length) delete a.elementosExtras;
   if (estadoClientes[clienteId]) estadoClientes[clienteId].arte = a; // já mostra
-  await db.collection(COL_CLIENTES).doc(clienteId).update({ arte: a });
+  await colOrg(COL_CLIENTES).doc(clienteId).update({ arte: a });
   Object.entries(estadoTimes).forEach(([id, e]) => {
     if (clienteIdDoTime(e.time) === clienteId) agendarPreviaCliente(id);
   });
@@ -6725,7 +6725,7 @@ function agruparLinhasPorTime(linhas) {
 async function gravarMetragemDaLeva(levaId, porModelo, larguraCm) {
   if (geracaoDeReposicao) return; // peças avulsas: não é o comprimento do lote
   if (!levaId || typeof COL_PRODUCAO === "undefined" || !Object.keys(porModelo).length) return;
-  const ref = db.collection(COL_PRODUCAO).doc(levaId);
+  const ref = colOrg(COL_PRODUCAO).doc(levaId);
   const args = [];
   Object.entries(porModelo).forEach(([modelo, m]) => {
     args.push(new firebase.firestore.FieldPath("metragem", modelo),

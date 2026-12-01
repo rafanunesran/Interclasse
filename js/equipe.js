@@ -22,7 +22,7 @@ function renderizarEquipe() {
   if (!elListaEquipe) return;
   const eu = auth.currentUser;
   const linhas = [];
-  linhas.push(`<tr><td>${escaparHtml(MASTER_EMAIL)}</td><td>Dono (conta principal)</td><td></td></tr>`);
+  if (!MODO_ORGS || ORG_ID === ORG_PADRAO) linhas.push(`<tr><td>${escaparHtml(MASTER_EMAIL)}</td><td>Dono (conta principal)</td><td></td></tr>`);
   membrosEquipe.forEach((m) => {
     const opcoes = Object.keys(PAPEIS_EQUIPE).map((p) =>
       `<option value="${p}"${m.papel === p ? " selected" : ""}>${escaparHtml(nomePapel(p))}</option>`).join("");
@@ -45,7 +45,7 @@ function renderizarEquipe() {
   elListaEquipe.querySelectorAll("select[data-membro]").forEach((sel) => {
     sel.onchange = async () => {
       try {
-        await db.collection("membros").doc(sel.dataset.membro).update({ papel: sel.value });
+        await colMembros().doc(sel.dataset.membro).update({ papel: sel.value });
         mostrarMensagem(elMsgEquipe, "Papel atualizado.", "aviso");
       } catch (e) {
         console.error(e);
@@ -57,7 +57,7 @@ function renderizarEquipe() {
     b.onclick = async () => {
       if (!confirm("Remover esta pessoa da equipe? Ela perde o acesso ao painel na hora.")) return;
       try {
-        await db.collection("membros").doc(b.dataset.removerMembro).delete();
+        await colMembros().doc(b.dataset.removerMembro).delete();
       } catch (e) {
         console.error(e);
         mostrarMensagem(elMsgEquipe, "Não foi possível remover.", "erro");
@@ -85,12 +85,13 @@ function iniciarEquipe() {
     console.warn("Equipe:", e);
     mostrarMensagem(elMsgEquipe, "Não foi possível ler a equipe. Publique o firestore.rules atualizado no Firebase.", "erro");
   };
-  db.collection("membros").onSnapshot((snap) => {
+  colMembros().onSnapshot((snap) => {
     membrosEquipe = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => String(a.email).localeCompare(String(b.email)));
     renderizarEquipe();
   }, erroLeitura);
-  db.collection("convites").onSnapshot((snap) => {
+  const convites = MODO_ORGS ? db.collection("convites").where("org", "==", ORG_ID) : db.collection("convites");
+  convites.onSnapshot((snap) => {
     convitesEquipe = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderizarEquipe();
   }, erroLeitura);
@@ -106,11 +107,12 @@ if (elFormConvite) {
     try {
       await db.collection("convites").doc(email).set({
         papel,
+        ...(MODO_ORGS ? { org: ORG_ID } : {}),
         convidadoPor: (auth.currentUser && auth.currentUser.email) || "",
         criadoEm: firebase.firestore.FieldValue.serverTimestamp()
       });
       elFormConvite.reset();
-      const link = new URL(PAGINA_LOGIN, window.location.href).href;
+      const link = new URL(comOrg(PAGINA_LOGIN), window.location.href).href;
       mostrarMensagem(elMsgEquipe, `Convite criado. Mande para ${email} este link: ${link} — lá a pessoa clica em "Criar conta (convite)" com este e-mail e confirma o e-mail.`, "aviso");
     } catch (e) {
       console.error(e);
@@ -123,4 +125,78 @@ auth.onAuthStateChanged(async (user) => {
   if (!user || user.isAnonymous) return;
   const papel = await carregarPapelDaConta(user);
   if (papel === "dono") iniciarEquipe();
+});
+
+// ============================================================
+// EMPRESAS (só a conta master, modo orgs)
+// Cada empresa é uma org com os próprios times, clientes, preços e equipe.
+// Criar uma empresa grava orgs/{id} e um convite de Dono para o e-mail dado.
+// ============================================================
+
+const elCardEmpresas = document.getElementById("cardEmpresas");
+const elListaEmpresas = document.getElementById("listaEmpresas");
+const elFormEmpresa = document.getElementById("formNovaEmpresa");
+const elMsgEmpresas = document.getElementById("msgEmpresas");
+
+function iniciarEmpresas() {
+  if (!elCardEmpresas || !MODO_ORGS) return;
+  elCardEmpresas.classList.remove("oculto");
+  db.collection("orgs").onSnapshot((snap) => {
+    const linhas = snap.docs.map((d) => {
+      const atual = d.id === ORG_ID;
+      return `<tr><td>${escaparHtml(d.data().nome || d.id)}</td><td><code>${escaparHtml(d.id)}</code></td>
+        <td>${atual ? "<strong>aberta agora</strong>" : `<a href="superadmin.html?org=${encodeURIComponent(d.id)}">Abrir painel</a>`}</td></tr>`;
+    });
+    if (!snap.docs.some((d) => d.id === ORG_ID)) {
+      linhas.unshift(`<tr><td><em>(ainda sem cadastro)</em></td><td><code>${escaparHtml(ORG_ID)}</code></td><td><strong>aberta agora</strong></td></tr>`);
+    }
+    elListaEmpresas.innerHTML = `<table class="tabela-equipe"><thead><tr><th>Empresa</th><th>Id</th><th></th></tr></thead><tbody>${linhas.join("")}</tbody></table>`;
+  }, (e) => {
+    console.warn("Empresas:", e);
+    mostrarMensagem(elMsgEmpresas, "Não foi possível ler as empresas. Publique o firestore.rules atualizado.", "erro");
+  });
+}
+
+if (elFormEmpresa) {
+  elFormEmpresa.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    esconderMensagem(elMsgEmpresas);
+    const nome = document.getElementById("nomeNovaEmpresa").value.trim();
+    const email = document.getElementById("emailDonoEmpresa").value.trim().toLowerCase();
+    const id = slugify(nome).slice(0, 40);
+    if (!nome || !id || id.length < 2) {
+      mostrarMensagem(elMsgEmpresas, "Informe um nome com pelo menos 2 letras.", "erro");
+      return;
+    }
+    try {
+      const ref = db.collection("orgs").doc(id);
+      if ((await ref.get()).exists) {
+        mostrarMensagem(elMsgEmpresas, `Já existe uma empresa com o id "${id}". Use outro nome.`, "erro");
+        return;
+      }
+      await ref.set({ nome, criadoEm: firebase.firestore.FieldValue.serverTimestamp() });
+      if (email) {
+        await db.collection("convites").doc(email).set({
+          papel: "dono",
+          org: id,
+          convidadoPor: (auth.currentUser && auth.currentUser.email) || "",
+          criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+        });
+      }
+      elFormEmpresa.reset();
+      const login = new URL(comOrg(PAGINA_LOGIN), window.location.href).href;
+      mostrarMensagem(elMsgEmpresas, `Empresa "${nome}" criada (id ${id}).` +
+        (email ? ` Mande para ${email} o link ${login}: lá a pessoa clica em "Criar conta (convite)" e entra como Dono.` : ""), "aviso");
+    } catch (e) {
+      console.error(e);
+      mostrarMensagem(elMsgEmpresas, "Não foi possível criar a empresa (publique o firestore.rules atualizado).", "erro");
+    }
+  });
+}
+
+auth.onAuthStateChanged((user) => {
+  if (user && !user.isAnonymous && user.email === MASTER_EMAIL) {
+    // Espera o papel (que escolhe a org do painel) antes de desenhar.
+    carregarPapelDaConta(user).then(iniciarEmpresas);
+  }
 });

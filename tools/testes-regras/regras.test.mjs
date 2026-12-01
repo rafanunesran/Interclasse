@@ -2,7 +2,7 @@
 // Rodar: cd tools/testes-regras && npm install && npm test   (precisa de Java)
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
 import { readFileSync } from "fs";
-import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, collectionGroup, updateDoc, serverTimestamp, deleteField } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, collectionGroup, updateDoc, serverTimestamp, deleteField, query, where } from "firebase/firestore";
 const env = await initializeTestEnvironment({ projectId: "demo-t", firestore: { rules: readFileSync("../../firestore.rules","utf8"), host:"127.0.0.1", port:8085 } });
 await env.withSecurityRulesDisabled(async (c) => {
   const db = c.firestore();
@@ -58,5 +58,52 @@ await r("master muda papel", assertSucceeds(updateDoc(doc(master,"membros/prod")
 await r("admin le privado de time", assertSucceeds(getDoc(doc(adm2,"turmas/t1/privado/acesso"))));
 await r("membro le o proprio", assertSucceeds(getDoc(doc(prod,"membros/prod"))));
 await r("intruso NAO lista membros", assertFails(getDocs(collection(intruso,"membros"))));
+
+// ---------- Empresas (orgs) ----------
+await env.withSecurityRulesDisabled(async (c) => {
+  const db = c.firestore();
+  await setDoc(doc(db,"orgs/a"), { nome:"Empresa A" });
+  await setDoc(doc(db,"orgs/b"), { nome:"Empresa B" });
+  await setDoc(doc(db,"orgs/a/membros/donoA"), { email:"da@x.com", papel:"dono" });
+  await setDoc(doc(db,"orgs/a/membros/prodA"), { email:"pa@x.com", papel:"producao" });
+  await setDoc(doc(db,"orgs/b/membros/donoB"), { email:"db@x.com", papel:"dono" });
+  await setDoc(doc(db,"orgs/a/turmas/t1"), { nome:"T1 A" });
+  await setDoc(doc(db,"orgs/a/turmas/t1/privado/acesso"), { senha:"sa" });
+  await setDoc(doc(db,"orgs/a/turmas/t1/alunos/x"), { nome:"Ana" });
+  await setDoc(doc(db,"orgs/a/movimentacoes/m"), { v:1 });
+  await setDoc(doc(db,"orgs/a/producao/l"), { n:1 });
+  await setDoc(doc(db,"convites/novo-a@x.com"), { papel:"admin", org:"a" });
+  await setDoc(doc(db,"turmas/legado/privado/acesso"), { senha:"l" });
+});
+const donoA = ctx("donoA",{email:"da@x.com", email_verified:true});
+const prodA = ctx("prodA",{email:"pa@x.com", email_verified:true});
+const donoB = ctx("donoB",{email:"db@x.com", email_verified:true});
+const novoA = ctx("novoA",{email:"novo-a@x.com", email_verified:true});
+const anonO = ctx("anonO");
+await r("org: dono A le privado de A", assertSucceeds(getDoc(doc(donoA,"orgs/a/turmas/t1/privado/acesso"))));
+await r("org: dono B NAO le privado de A", assertFails(getDoc(doc(donoB,"orgs/a/turmas/t1/privado/acesso"))));
+await r("org: dono B NAO le movimentacoes de A", assertFails(getDoc(doc(donoB,"orgs/a/movimentacoes/m"))));
+await r("org: dono B NAO cria time em A", assertFails(setDoc(doc(donoB,"orgs/a/turmas/t9"),{nome:"x"})));
+await r("org: dono A cria time em A", assertSucceeds(setDoc(doc(donoA,"orgs/a/turmas/t9"),{nome:"x"})));
+await r("org: producao A le producao de A", assertSucceeds(getDoc(doc(prodA,"orgs/a/producao/l"))));
+await r("org: producao A NAO le movimentacoes de A", assertFails(getDoc(doc(prodA,"orgs/a/movimentacoes/m"))));
+await r("org: admin raiz NAO le privado de A", assertFails(getDoc(doc(adm2,"orgs/a/turmas/t1/privado/acesso"))));
+await r("org: admin raiz NAO le privado de A (grupo)", assertFails(getDocs(collectionGroup(adm2,"privado"))));
+await r("org: master le privado de A", assertSucceeds(getDoc(doc(master,"orgs/a/turmas/t1/privado/acesso"))));
+await r("org: visitante le alunos de A", assertSucceeds(getDocs(collection(anonO,"orgs/a/turmas/t1/alunos"))));
+await r("org: senha certa em A", assertSucceeds(setDoc(doc(anonO,"orgs/a/turmas/t1/sessoes/anonO"),{senha:"sa"})));
+await r("org: senha errada em A", assertFails(setDoc(doc(anonO,"orgs/a/turmas/t1/sessoes/anonO"),{senha:"zz"})));
+await r("org: dono A convida para A", assertSucceeds(setDoc(doc(donoA,"convites/c1@x.com"),{papel:"admin", org:"a"})));
+await r("org: dono B NAO convida para A", assertFails(setDoc(doc(donoB,"convites/c2@x.com"),{papel:"dono", org:"a"})));
+await r("org: dono A lista convites de A", assertSucceeds(getDocs(query(collection(donoA,"convites"), where("org","==","a")))));
+await r("org: dono B NAO lista convites de A", assertFails(getDocs(query(collection(donoB,"convites"), where("org","==","a")))));
+await r("org: convidado NAO entra em B", assertFails(setDoc(doc(novoA,"orgs/b/membros/novoA"),{email:"novo-a@x.com",papel:"admin"})));
+await r("org: convidado entra em A", assertSucceeds(setDoc(doc(novoA,"orgs/a/membros/novoA"),{email:"novo-a@x.com",papel:"admin"})));
+await r("org: usuario aponta para A", assertSucceeds(setDoc(doc(novoA,"usuarios/novoA"),{org:"a", email:"novo-a@x.com"})));
+await r("org: usuario NAO aponta para B", assertFails(setDoc(doc(novoA,"usuarios/novoA"),{org:"b", email:"novo-a@x.com"})));
+await r("org: dono B NAO muda nome de A", assertFails(updateDoc(doc(donoB,"orgs/a"),{nome:"hack"})));
+await r("org: master cria empresa", assertSucceeds(setDoc(doc(master,"orgs/c"),{nome:"C"})));
+await r("org: dono A NAO cria empresa", assertFails(setDoc(doc(donoA,"orgs/d"),{nome:"D"})));
+await r("raiz: admin raiz le privado legado (grupo)", assertSucceeds(getDoc(doc(adm2,"turmas/legado/privado/acesso"))));
 await env.cleanup();
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }

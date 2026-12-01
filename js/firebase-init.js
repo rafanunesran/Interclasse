@@ -8,6 +8,12 @@ firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
 const auth = firebase.auth();
 
+// Emulador local (?ambiente=emulador): testes automáticos sem internet.
+if (typeof AMBIENTE !== "undefined" && AMBIENTE === "emulador") {
+  db.useEmulator("127.0.0.1", 8085);
+  auth.useEmulator("http://127.0.0.1:9099");
+}
+
 // Google Analytics (opcional). Só é inicializado se o SDK de analytics
 // estiver carregado na página. Em ambientes sem suporte (ex.: abrir o
 // arquivo via file://) ele pode falhar, então protegemos com try/catch.
