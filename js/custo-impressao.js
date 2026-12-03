@@ -498,7 +498,7 @@ function abrirCalculadoraMetro(levaId) {
 // Dá para trocar a seleção e ver o custo e a faixa mudarem na hora.
 // ------------------------------------------------------------
 let ciEstSelTimer = null;
-let ciEstSelCache = { chave: "", sim: null };
+let ciEstSelCache = {}; // chave (itens + rolo) -> encaixe simulado
 let ciEstSelAberta = false; // detalhes abertos (a barra é redesenhada a cada clique)
 
 function ciLarguraDoTecido(tec) {
@@ -520,29 +520,39 @@ function htmlEstimativaSelecao() {
   </div>`;
 }
 
-// el: o bloco de htmlEstimativaSelecao(); itens: itens no formato da leva.
-function preencherEstimativaSelecao(el, itens) {
+// el: o bloco de htmlEstimativaSelecao(); itens: itens no formato da leva
+// (os que já estão na leva de destino vêm com _naLeva: true).
+function preencherEstimativaSelecao(el, itens, levaId) {
   if (!el) return;
   const sel = el.querySelector("[data-ci-tecido-sel]");
   const corpo = el.querySelector(".ci-estimativa-corpo");
   const resumo = el.querySelector(".ci-estimativa-resumo");
   const det = el.querySelector(".ci-estimativa-detalhe");
   det.addEventListener("toggle", () => { ciEstSelAberta = det.open; });
+  const naLeva = itens.filter((i) => i._naLeva);
+  const novas = itens.length - naLeva.length;
+  const simCache = (lista, op) => {
+    const chave = op.larguraCm + "|" + op.espacoMm + "|" + op.rotacao + "|" + lista.map((i) => i.id + ":" + (i.tamanho || "")).sort().join(",");
+    if (!ciEstSelCache[chave]) {
+      if (Object.keys(ciEstSelCache).length > 30) ciEstSelCache = {};
+      ciEstSelCache[chave] = simularEncaixeItens(lista, op);
+    }
+    return ciEstSelCache[chave];
+  };
   const calcular = () => {
     const tec = ciTecido(sel.value);
     if (!tec) return;
     const f = (layoutConfig && layoutConfig.folha) || {};
     const op = { larguraCm: ciLarguraDoTecido(tec), espacoMm: f.espacoMm == null ? 10 : f.espacoMm, rotacao: f.rotacao || "0" };
-    const chave = op.larguraCm + "|" + op.espacoMm + "|" + op.rotacao + "|" + itens.map((i) => i.id + ":" + (i.tamanho || "")).sort().join(",");
-    let sim = ciEstSelCache.chave === chave ? ciEstSelCache.sim : null;
-    if (!sim) {
-      try { sim = simularEncaixeItens(itens, op); } catch (erro) {
-        console.error(erro);
-        resumo.textContent = "Não foi possível simular o encaixe.";
-        corpo.innerHTML = "";
-        return;
-      }
-      ciEstSelCache = { chave, sim };
+    let sim, simBase = null;
+    try {
+      sim = simCache(itens, op);
+      if (naLeva.length && novas) simBase = simCache(naLeva, op);
+    } catch (erro) {
+      console.error(erro);
+      resumo.textContent = "Não foi possível simular o encaixe.";
+      corpo.innerHTML = "";
+      return;
     }
     if (!sim.pecas) {
       resumo.textContent = "Sem moldes/arte para estas camisetas: não dá para estimar a metragem.";
@@ -557,9 +567,27 @@ function preencherEstimativaSelecao(el, itens) {
       const alvo = Math.floor(c.faixa.ate / mPorCam) + 1;
       txtProx = ` · faltam <strong>+${alvo - sim.camisetas}</strong> camiseta(s) para a faixa ${prox.nome}`;
     }
+    // Leva de destino com camisetas: o pedido ao fornecedor é o lote inteiro.
+    let txtLote = "", txtAcrescimo = "";
+    if (naLeva.length) {
+      txtLote = `<br><span class="pix-ajuda">Lote inteiro: ${naLeva.length} já na leva + ${novas} marcada(s) nova(s) = ${sim.camisetas} camiseta(s) com molde.</span>`;
+      if (simBase && simBase.pecas) {
+        const cb = ciCustoFornecedor(simBase.comprimentoM, tec);
+        const dm = sim.comprimentoM - simBase.comprimentoM;
+        const dc = c.total - cb.total;
+        txtAcrescimo = `<br>As ${novas} marcada(s) acrescentam <strong>${ciFmtM(Math.max(0, dm))}</strong> e <strong>${formatarReais(dc)}</strong> ao lote` +
+          ` (a leva sozinha: ${ciFmtM(simBase.comprimentoM)}, ${formatarReais(cb.total)}).`;
+      }
+      // Folhas já geradas da leva: metragem real para comparar com o encaixe.
+      const e = levaId && estadoLevas[levaId];
+      if (e && typeof metragemTotalDaLeva === "function" && typeof agruparPorModelo === "function") {
+        const r = metragemTotalDaLeva(e.leva, agruparPorModelo(e.itens));
+        if (r.total > 0) txtLote += `<br><span class="pix-ajuda">Folhas já geradas desta leva: ${ciFmtM(r.total)} no rolo de ${r.larguras.join(" / ")} cm${r.faltam ? ` (faltam ${r.faltam} modelo(s))` : ""}.</span>`;
+      }
+    }
     resumo.classList.remove("pix-ajuda");
     resumo.innerHTML = `Fornecedor: <strong>${formatarReais(c.total)}</strong> (${formatarReais(c.total / Math.max(1, sim.camisetas))}/un.)` +
-      ` · ${ciFmtM(sim.comprimentoM)} · faixa ${c.faixa.nome}${txtProx}`;
+      ` · ${ciFmtM(sim.comprimentoM)} · faixa ${c.faixa.nome}${txtProx}${txtAcrescimo}${txtLote}`;
     corpo.innerHTML = `<p class="pix-ajuda">Encaixe simulado no rolo de ${op.larguraCm.toLocaleString("pt-BR")} cm${tec.medida ? "" : " (largura deste tecido não informada; usei a da folha)"}: ${ciFmtM(sim.comprimentoM)}, ${sim.aproveitamento.toFixed(0)}% de aproveitamento, ${sim.camisetas} camiseta(s).</p>
       ${ciHtmlFornecedor(sim.comprimentoM, sim.camisetas, tec)}
       ${sim.avisos.length ? `<p class="aviso">${sim.avisos.slice(0, 3).map(escapeHtmlAdmin).join("<br>")}${sim.avisos.length > 3 ? `<br>… e mais ${sim.avisos.length - 3}` : ""}</p>` : ""}`;

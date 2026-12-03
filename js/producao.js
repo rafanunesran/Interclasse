@@ -1393,7 +1393,7 @@ function renderizarBarraProducao() {
   sel.value = prodDestino || "__nova__";
   const estimar = () => {
     if (typeof preencherEstimativaSelecao === "function")
-      preencherEstimativaSelecao(elBarraProducao.querySelector(".ci-estimativa-sel"), itensParaEstimativa(sel.value));
+      preencherEstimativaSelecao(elBarraProducao.querySelector(".ci-estimativa-sel"), itensParaEstimativa(sel.value), sel.value);
   };
   sel.onchange = () => { prodDestino = sel.value; estimar(); };
   estimar();
@@ -1410,7 +1410,7 @@ function renderizarBarraProducao() {
 function itensParaEstimativa(destino) {
   const itens = new Map();
   if (destino && destino !== "__nova__" && estadoLevas[destino])
-    estadoLevas[destino].itens.forEach((i) => { if (!itemAtual(i).removido) itens.set(i.id, i); });
+    estadoLevas[destino].itens.forEach((i) => { if (!itemAtual(i).removido) itens.set(i.id, { ...i, _naLeva: true }); });
   selecaoProducao.forEach((chave) => {
     const corte = chave.indexOf("/");
     const timeId = chave.slice(0, corte);
@@ -1419,6 +1419,7 @@ function itensParaEstimativa(destino) {
     const aluno = estado && estado.alunos.find((a) => a.id === alunoId);
     if (!aluno) return;
     const id = idItemDePedido(timeId, alunoId);
+    if (itens.has(id)) return; // já está na leva de destino
     itens.set(id, { id, origem: "pedido", timeId, alunoId, modelo: modeloDoTime(estado.time), tamanho: aluno.tamanho || "" });
   });
   return [...itens.values()];
