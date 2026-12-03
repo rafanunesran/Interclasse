@@ -3579,3 +3579,5 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .reposicao-pecas label { margin: 0; white-space: nowrap; }
 .reposicao-rodape { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 10px; }
 .reposicao-total { margin-right: auto; font-weight: 600; }
+.ci-modal .ci-faixa-atual td { background: rgba(46, 160, 67, .12); }
+.ci-modal .ci-faixa-passada td { opacity: .55; }

@@ -22,6 +22,75 @@
 // layoutConfig) e de js/movimentacoes.js.
 
 const CI_PRECO_KEY = "interclasse.precoMetroImpressao";
+const CI_TECIDO_KEY = "interclasse.tecidoFornecedor";
+
+// ------------------------------------------------------------
+// Tabela do fornecedor (tecido + impressão + calandra + corte).
+// MEDIDA = largura do tecido (m): vira a largura do rolo no encaixe.
+// "valor" é o preço do tecido por metro linear na tabela padrão (acima de
+// 30 m). Abaixo disso, impressão/calandra/corte mudam de preço e o tecido
+// ganha acréscimo. Tecido e calandra cobram +2 m por pedido (1 de entrada e
+// 1 de saída). A faixa é decidida pelos metros impressos do pedido.
+// ------------------------------------------------------------
+const CI_FORNECEDOR = {
+  extraM: 2,
+  tecidos: [
+    { id: "helanquinha", nome: "Helanquinha", medida: 1.76, valor: 10 },
+    { id: "dry-premium", nome: "Dry Premium", medida: 1.76, valor: 12 },
+    { id: "asteca", nome: "Asteca", medida: 1.70, valor: 14 },
+    { id: "dubai", nome: "Dubai", medida: 1.76, valor: 14 },
+    { id: "dry-manchester", nome: "Dry Manchester", medida: 1.76, valor: 14 },
+    { id: "dry-copa", nome: "Dry Copa", medida: 1.75, valor: 14 },
+    { id: "aero-dry", nome: "Aero-Dry", medida: 1.57, valor: 20 },
+    { id: "dry-elastano", nome: "Dry com Elastano", medida: null, valor: 20 },
+    { id: "malha-print", nome: "Malha Print", medida: 1.75, valor: 16 },
+    { id: "ribana", nome: "Ribana", medida: 1.30, valor: 26 },
+    { id: "chimpa", nome: "Chimpa", medida: 1.52, valor: 21 },
+    { id: "oxford", nome: "Oxford", medida: 1.50, valor: 9 },
+    { id: "microfibra", nome: "Microfibra", medida: 1.56, valor: 8 },
+    { id: "microfibra-elastano", nome: "Microfibra c/ Elastano", medida: 1.46, valor: 14 },
+    { id: "aspen", nome: "Aspen", medida: 1.46, valor: 11 },
+    { id: "memory", nome: "Memory", medida: 1.45, valor: 15 },
+    { id: "nylon", nome: "Nylon (bolsa)", medida: 1.45, valor: 18 }
+  ],
+  // "ate": limite de metros impressos da faixa (inclusive).
+  faixas: [
+    { nome: "1 a 10 m", ate: 10, impressao: 15, calandra: 5, corte: 5, acrescimoTecido: 0.5 },
+    { nome: "11 a 20 m", ate: 20, impressao: 13.5, calandra: 4, corte: 4, acrescimoTecido: 0.4 },
+    { nome: "21 a 30 m", ate: 30, impressao: 12, calandra: 3.5, corte: 3.5, acrescimoTecido: 0.3 },
+    { nome: "Acima de 30 m", ate: Infinity, impressao: 8.5, calandra: 2.3, corte: 2.3, acrescimoTecido: 0 }
+  ]
+};
+
+function ciTecido(id) {
+  return CI_FORNECEDOR.tecidos.find((t) => t.id === id) || null;
+}
+
+function ciIndiceFaixa(metros) {
+  const i = CI_FORNECEDOR.faixas.findIndex((f) => metros <= f.ate);
+  return i < 0 ? CI_FORNECEDOR.faixas.length - 1 : i;
+}
+
+// Custo do pedido no fornecedor para "metros" impressos.
+// Impressão e corte: metros impressos. Tecido e calandra: metros + 2.
+function ciCustoFornecedor(metros, tecido) {
+  const iFaixa = ciIndiceFaixa(metros);
+  const f = CI_FORNECEDOR.faixas[iFaixa];
+  const mTecido = metros > 0 ? metros + CI_FORNECEDOR.extraM : 0;
+  const precoTecido = tecido.valor * (1 + f.acrescimoTecido);
+  const partes = {
+    impressao: metros * f.impressao,
+    corte: metros * f.corte,
+    calandra: mTecido * f.calandra,
+    tecido: mTecido * precoTecido
+  };
+  const r2 = (v) => Math.round(v * 100) / 100;
+  Object.keys(partes).forEach((k) => { partes[k] = r2(partes[k]); });
+  return {
+    iFaixa, faixa: f, mTecido, precoTecido, partes,
+    total: r2(partes.impressao + partes.corte + partes.calandra + partes.tecido)
+  };
+}
 const ciAreaCache = new WeakMap(); // molde -> área (mm²)
 
 // Área de uma peça: a do contorno do molde (o formato de verdade); sem
@@ -173,9 +242,14 @@ function abrirCalculadoraMetro(levaId) {
   fundo.innerHTML = `
     <div class="modal-pix-conteudo modal-form-conteudo ci-modal">
       <button type="button" class="modal-pix-fechar" aria-label="Fechar">×</button>
-      <h3>Impressão por metro linear — ${escapeHtmlAdmin(nomeLote)}</h3>
+      <h3>Custo do lote por metro linear — ${escapeHtmlAdmin(nomeLote)}</h3>
       <p class="pix-ajuda">Encaixa num rolo só as peças de todas as ${e.itens.length} camiseta(s) do lote (moldes reais de cada tamanho + espaço entre peças), como na folha EPS.</p>
       <form novalidate>
+        <label>Tecido (tabela do fornecedor)<select name="tecido">
+          <option value="">Preço por metro manual (sem tabela)</option>
+          ${CI_FORNECEDOR.tecidos.map((t) => `<option value="${t.id}">${escapeHtmlAdmin(t.nome)} — ${t.medida ? t.medida.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) + " m" : "largura ?"} · ${formatarReais(t.valor)}/m</option>`).join("")}
+        </select></label>
+        <p class="pix-ajuda ci-aviso-largura"></p>
         <div class="grade-2">
           <label>Largura útil do rolo (cm)<input type="number" name="larguraCm" min="10" step="0.5" value="${escAttr(f.larguraCm || 150)}" /></label>
           <label>Espaço entre peças (mm)<input type="number" name="espacoMm" min="0" step="0.5" value="${escAttr(f.espacoMm == null ? 10 : f.espacoMm)}" /></label>
@@ -188,7 +262,7 @@ function abrirCalculadoraMetro(levaId) {
         <button type="button" class="secundario" data-ci="simular">Simular encaixe</button>
         <div class="ci-resultado"></div>
         <div class="grade-2">
-          <label>Preço por metro linear (R$)<input type="number" name="precoMetro" min="0" step="0.01" inputmode="decimal" value="${escAttr(ciPrecoPadrao())}" /></label>
+          <label class="ci-campo-preco">Preço por metro linear (R$)<input type="number" name="precoMetro" min="0" step="0.01" inputmode="decimal" value="${escAttr(ciPrecoPadrao())}" /></label>
           <label>Metros do arquivo final (opcional)<input type="number" name="metrosReais" min="0" step="0.01" inputmode="decimal" placeholder="usa a simulação" /></label>
         </div>
         <p class="pix-ajuda">Reorganizou o arquivo para aproveitar melhor o espaço? Informe o comprimento final: o custo usa ele, e a perda é recalculada.</p>
@@ -207,21 +281,57 @@ function abrirCalculadoraMetro(levaId) {
     </div>`;
   const form = fundo.querySelector("form");
   form.rotacao.value = f.rotacao || "0";
+  const num = (v) => Number(String(v || "").replace(",", ".")) || 0;
+  const fmtM = (v) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " m";
+  try {
+    const salvo = localStorage.getItem(CI_TECIDO_KEY);
+    if (salvo && ciTecido(salvo)) form.tecido.value = salvo;
+  } catch (er) { /* sem localStorage */ }
   // Metragem das folhas já geradas (aba Produção) como "metros do arquivo final".
+  let gerada = null; // metragem das folhas já geradas: { total, larguras }
   if (typeof metragemTotalDaLeva === "function" && typeof agruparPorModelo === "function") {
     const r = metragemTotalDaLeva(e.leva, agruparPorModelo(e.itens));
-    if (r.total > 0 && !r.faltam) form.metrosReais.value = (Math.round(r.total * 100) / 100).toFixed(2);
+    if (r.total > 0 && !r.faltam) {
+      gerada = r;
+      form.metrosReais.value = (Math.round(r.total * 100) / 100).toFixed(2);
+    }
   }
+  const elAvisoLargura = fundo.querySelector(".ci-aviso-largura");
+  const tecidoAtual = () => ciTecido(form.tecido.value);
+  // Escolher o tecido põe a largura dele no rolo. As folhas geradas só valem
+  // como "metros do arquivo final" se foram geradas nessa mesma largura.
+  const aplicarTecido = (primeiraVez) => {
+    const t = tecidoAtual();
+    fundo.querySelector(".ci-campo-preco").classList.toggle("oculto", !!t);
+    try { localStorage.setItem(CI_TECIDO_KEY, form.tecido.value); } catch (er) { /* sem localStorage */ }
+    elAvisoLargura.textContent = "";
+    if (!t) return;
+    if (t.medida) form.larguraCm.value = String(Math.round(t.medida * 1000) / 10);
+    else elAvisoLargura.textContent = "A tabela do fornecedor não informa a largura deste tecido: confira a largura do rolo abaixo.";
+    if (gerada) {
+      const larg = num(form.larguraCm.value);
+      const mesma = gerada.larguras.length === 1 && Math.abs(Number(gerada.larguras[0]) - larg) < 0.5;
+      if (mesma) form.metrosReais.value = (Math.round(gerada.total * 100) / 100).toFixed(2);
+      else {
+        form.metrosReais.value = "";
+        elAvisoLargura.textContent += (elAvisoLargura.textContent ? " " : "") +
+          `As folhas geradas são do rolo de ${gerada.larguras.join(" / ")} cm; a estimativa usa o encaixe simulado em ${larg} cm.`;
+      }
+    }
+    if (!primeiraVez) simular();
+  };
   const elRes = fundo.querySelector(".ci-resultado");
   const elCusto = fundo.querySelector(".ci-custo");
   const fechar = () => fundo.remove();
   fundo.querySelector(".modal-pix-fechar").onclick = fechar;
   fundo.addEventListener("click", (ev) => { if (ev.target === fundo) fechar(); });
 
-  const num = (v) => Number(String(v || "").replace(",", ".")) || 0;
-  const fmtM = (v) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " m";
   const metrosUsados = () => num(form.metrosReais.value) || (sim ? sim.comprimentoM : 0);
-  const custoTotal = () => Math.round(metrosUsados() * num(form.precoMetro.value) * 100) / 100;
+  const custoTotal = () => {
+    const t = tecidoAtual();
+    if (t) return ciCustoFornecedor(metrosUsados(), t).total;
+    return Math.round(metrosUsados() * num(form.precoMetro.value) * 100) / 100;
+  };
 
   const simular = () => {
     elRes.innerHTML = '<p class="pix-ajuda">Encaixando…</p>';
@@ -249,6 +359,47 @@ function abrirCalculadoraMetro(levaId) {
     }, 20);
   };
 
+  // Custo pela tabela do fornecedor + quantas camisetas faltam para cada faixa.
+  const htmlFornecedor = (metros, tec) => {
+    const c = ciCustoFornecedor(metros, tec);
+    const qtd = sim.camisetas;
+    const mPorCam = qtd > 0 ? metros / qtd : 0;
+    const extra = CI_FORNECEDOR.extraM;
+    const linhas = CI_FORNECEDOR.faixas.map((fx, i) => {
+      let alvo, falta;
+      if (i < c.iFaixa) return `<tr class="ci-faixa-passada"><td>${fx.nome}</td><td colspan="4">já passou</td></tr>`;
+      if (i === c.iFaixa) { alvo = qtd; falta = 0; }
+      else {
+        // Menor nº de camisetas cuja metragem passa do limite da faixa anterior.
+        alvo = mPorCam > 0 ? Math.floor(CI_FORNECEDOR.faixas[i - 1].ate / mPorCam) + 1 : 0;
+        falta = alvo - qtd;
+      }
+      const m = alvo * mPorCam;
+      const cx = ciCustoFornecedor(m, tec);
+      return `<tr class="${i === c.iFaixa ? "ci-faixa-atual" : ""}"><td>${fx.nome}${i === c.iFaixa ? " <strong>(este lote)</strong>" : ""}</td>
+        <td>${i === c.iFaixa ? "—" : `+${falta} (total ${alvo})`}</td><td>${fmtM(m)}</td>
+        <td>${formatarReais(cx.total)}</td><td><strong>${formatarReais(alvo > 0 ? cx.total / alvo : 0)}</strong></td></tr>`;
+    }).join("");
+    return `
+      <p><strong>Estimativa no fornecedor (${escapeHtmlAdmin(tec.nome)}, faixa ${c.faixa.nome}): ${formatarReais(c.total)}</strong>
+        ${qtd > 0 ? ` · ${formatarReais(c.total / qtd)} por camiseta` : ""}</p>
+      <div class="fin-tabela-wrap"><table class="fin-tabela">
+        <thead><tr><th>Item</th><th>Metros</th><th>Preço / m</th><th>Total</th></tr></thead>
+        <tbody>
+          <tr><td>Impressão</td><td>${fmtM(metros)}</td><td>${formatarReais(c.faixa.impressao)}</td><td>${formatarReais(c.partes.impressao)}</td></tr>
+          <tr><td>Corte</td><td>${fmtM(metros)}</td><td>${formatarReais(c.faixa.corte)}</td><td>${formatarReais(c.partes.corte)}</td></tr>
+          <tr><td>Calandra (+${extra} m)</td><td>${fmtM(c.mTecido)}</td><td>${formatarReais(c.faixa.calandra)}</td><td>${formatarReais(c.partes.calandra)}</td></tr>
+          <tr><td>Tecido (+${extra} m${c.faixa.acrescimoTecido ? `, +${Math.round(c.faixa.acrescimoTecido * 100)}%` : ""})</td><td>${fmtM(c.mTecido)}</td><td>${formatarReais(c.precoTecido)}</td><td>${formatarReais(c.partes.tecido)}</td></tr>
+        </tbody>
+      </table></div>
+      ${qtd > 0 ? `<p><strong>Camisetas para cada faixa de preço</strong> (≈ ${fmtM(mPorCam)} por camiseta neste lote)</p>
+      <div class="fin-tabela-wrap"><table class="fin-tabela">
+        <thead><tr><th>Faixa</th><th>Camisetas a mais</th><th>Metros</th><th>Custo do pedido</th><th>Por camiseta</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table></div>
+      <p class="pix-ajuda">A faixa vale pelos metros impressos do pedido. Camisetas a mais é uma estimativa: usa a média de metros por camiseta deste lote, e o encaixe real pode variar.</p>` : ""}`;
+  };
+
   const atualizarCusto = () => {
     if (!sim || sim.pecas === 0) {
       elCusto.innerHTML = "";
@@ -264,11 +415,12 @@ function abrirCalculadoraMetro(levaId) {
         const un = sim.areaPecasM2 > 0 ? total * (d.area / 1e6 / sim.areaPecasM2) / d.qtd : 0;
         return `<tr><td>${escapeHtmlAdmin(tam)}</td><td>${d.qtd}</td><td>${(d.area / d.qtd / 100).toFixed(0)} cm²</td><td><strong>${formatarReais(un)}</strong></td></tr>`;
       }).join("");
+    const tec = tecidoAtual();
     elCusto.innerHTML = `
-      <p><strong>${fmtM(metros)}</strong> × ${formatarReais(num(form.precoMetro.value))}/m = <strong>${formatarReais(total)}</strong>
-        · área perdida ${perda.toFixed(2)} m² (${areaRolo > 0 ? ((perda / areaRolo) * 100).toFixed(0) : 0}%)</p>
+      ${tec ? htmlFornecedor(metros, tec) : `<p><strong>${fmtM(metros)}</strong> × ${formatarReais(num(form.precoMetro.value))}/m = <strong>${formatarReais(total)}</strong></p>`}
+      <p>Área perdida ${perda.toFixed(2)} m² (${areaRolo > 0 ? ((perda / areaRolo) * 100).toFixed(0) : 0}%) no rolo de ${(sim.larguraMm / 10).toLocaleString("pt-BR")} cm.</p>
       <div class="fin-tabela-wrap"><table class="fin-tabela">
-        <thead><tr><th>Tamanho</th><th>Qtd</th><th>Área / un.</th><th>Impressão / un.</th></tr></thead>
+        <thead><tr><th>Tamanho</th><th>Qtd</th><th>Área / un.</th><th>${tec ? "Fornecedor / un." : "Impressão / un."}</th></tr></thead>
         <tbody>${linhas}</tbody>
       </table></div>
       <p class="pix-ajuda">Cada camiseta paga pela área das suas peças; o espaço entre elas e a sobra do rolo se dividem na mesma proporção.</p>`;
@@ -276,6 +428,7 @@ function abrirCalculadoraMetro(levaId) {
 
   fundo.querySelector('[data-ci="simular"]').onclick = simular;
   [form.precoMetro, form.metrosReais].forEach((el) => el.addEventListener("input", atualizarCusto));
+  form.tecido.addEventListener("change", () => aplicarTecido(false));
 
   form.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -284,8 +437,10 @@ function abrirCalculadoraMetro(levaId) {
     if (!sim) return mostrarMensagem(msg, "Simule o encaixe primeiro.", "erro");
     if (!(total > 0)) return mostrarMensagem(msg, "Informe o preço por metro.", "erro");
     const metros = Math.round(metrosUsados() * 100) / 100;
-    const preco = num(form.precoMetro.value);
-    try { localStorage.setItem(CI_PRECO_KEY, String(preco)); } catch (e) { /* sem localStorage */ }
+    const tec = tecidoAtual();
+    const forn = tec ? ciCustoFornecedor(metros, tec) : null;
+    const preco = forn ? Math.round(total / metros * 100) / 100 : num(form.precoMetro.value);
+    if (!forn) try { localStorage.setItem(CI_PRECO_KEY, String(preco)); } catch (e) { /* sem localStorage */ }
     const botao = form.querySelector('button[type="submit"]');
     botao.disabled = true;
     try {
@@ -293,7 +448,9 @@ function abrirCalculadoraMetro(levaId) {
         tipo: "pagamento",
         valor: total,
         data: form.data.value || movHojeIso(),
-        descricao: `Impressão — ${metros.toLocaleString("pt-BR")} m × ${formatarReais(preco)}/m`,
+        descricao: forn
+          ? `Fornecedor (${tec.nome}, ${forn.faixa.nome}) — ${metros.toLocaleString("pt-BR")} m impressos + ${CI_FORNECEDOR.extraM} m de tecido/calandra`
+          : `Impressão — ${metros.toLocaleString("pt-BR")} m × ${formatarReais(preco)}/m`,
         forma: MOV_FORMAS[form.forma.value] ? form.forma.value : "pix",
         categoria: "Impressão",
         timeId: "",
@@ -308,6 +465,7 @@ function abrirCalculadoraMetro(levaId) {
         precoMetro: preco,
         larguraRoloCm: sim.larguraMm / 10,
         aproveitamento: Math.round(sim.aproveitamento),
+        ...(forn ? { tecido: tec.nome, faixaFornecedor: forn.faixa.nome, custoFornecedor: forn.partes } : {}),
         cancelado: false,
         criadoEm: firebase.firestore.FieldValue.serverTimestamp()
       });
@@ -319,6 +477,7 @@ function abrirCalculadoraMetro(levaId) {
     }
   };
 
+  aplicarTecido(true);
   document.body.appendChild(fundo);
   simular();
 }
