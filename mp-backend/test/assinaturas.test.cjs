@@ -9,7 +9,7 @@ const B = require('path').resolve(__dirname, '..');
 const mpRespostas = {
   '/preapproval/pre1': { id: 'pre1', status: 'authorized', external_reference: 'assinatura:cc:profissional', auto_recurring: { transaction_amount: 349 }, next_payment_date: '2027-01-03T00:00:00Z' },
   '/authorized_payments/ap1': { id: 'ap1', preapproval_id: 'pre1', status: 'processed', transaction_amount: 349, payment: { id: 9001, status: 'approved' } },
-  '/v1/payments/777': { id: 777, status: 'approved', external_reference: 'creditos:cc:c50', transaction_amount: 39 },
+  '/v1/payments/777': { id: 777, status: 'approved', external_reference: 'creditos:cc:c20', transaction_amount: 15 },
 };
 global.fetch = async (url) => { const u = new URL(url); const d = mpRespostas[u.pathname]; return { ok: !!d, status: d ? 200 : 404, json: async () => d || { message: 'nao achei' } }; };
 const { tratarPreapproval, tratarPagamentoAutorizado, tratarCompraCreditos } = require(B + '/lib/assinaturas.js');
@@ -21,21 +21,21 @@ const ok = (n, c) => console.log((c ? 'OK  ' : 'FAIL') + ' ' + n);
   ok('preapproval autorizada → ativa/profissional', a.status === 'ativa' && a.plano === 'profissional' && a.preapprovalId === 'pre1');
   await tratarPagamentoAutorizado('ap1'); await tratarPagamentoAutorizado('ap1');
   let cr = (await db.collection('creditosIa').doc('cc').get()).data();
-  ok('mensalidade dá 80 créditos uma vez só (repetido)', cr.saldo === 80);
+  ok('mensalidade dá 30 créditos uma vez só (repetido)', cr.saldo === 30);
   a = (await db.collection('assinaturas').doc('cc').get()).data();
   ok('pagoAte gravado', !!a.pagoAte && a.pagoAte.toDate() > new Date());
-  await tratarCompraCreditos('creditos:cc:c50', 777); await tratarCompraCreditos('creditos:cc:c50', 777);
+  await tratarCompraCreditos('creditos:cc:c20', 777); await tratarCompraCreditos('creditos:cc:c20', 777);
   cr = (await db.collection('creditosIa').doc('cc').get()).data();
-  ok('pacote de 50 soma uma vez só', cr.saldo === 130);
-  ok('referência inválida ignorada', (await tratarCompraCreditos('creditos:../x:c50', 1)) === false);
+  ok('pacote de 20 soma uma vez só', cr.saldo === 50);
+  ok('referência inválida ignorada', (await tratarCompraCreditos('creditos:../x:c20', 1)) === false);
   // webhook inteiro: aviso de pagamento de créditos
   const webhook = require(B + '/api/webhook-mp.js');
   const res = { code: 0, status(c) { this.code = c; return this; }, end() {}, json() {} };
   process.env.MP_WEBHOOK_SECRET = '';
-  mpRespostas['/v1/payments/778'] = { id: 778, status: 'approved', external_reference: 'creditos:cc:c50' };
+  mpRespostas['/v1/payments/778'] = { id: 778, status: 'approved', external_reference: 'creditos:cc:c20' };
   await webhook({ query: { type: 'payment', 'data.id': '778' }, headers: {}, body: {} }, res);
   cr = (await db.collection('creditosIa').doc('cc').get()).data();
-  ok('webhook de pagamento de créditos soma 50 (status ' + res.code + ')', cr.saldo === 180);
+  ok('webhook de pagamento de créditos soma 20 (status ' + res.code + ')', cr.saldo === 70);
   await webhook({ query: { type: 'subscription_preapproval', 'data.id': 'pre1' }, headers: {}, body: {} }, res);
   ok('webhook de preapproval responde 200', res.code === 200);
   process.exit(0);

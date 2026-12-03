@@ -90,8 +90,8 @@ Para vender o sistema a outras empresas, os dados de cada uma ficam separados em
 ### Assinatura (cobrança das empresas)
 
 Cada empresa paga uma mensalidade pelo Mercado Pago e pode comprar créditos de IA avulsos.
-Planos: **Inicial** R$ 199, **Profissional** R$ 349 e **Fábrica** R$ 499 por mês, com 20, 80 e
-200 créditos de IA por mês; pacotes avulsos de 50, 200 e 500 créditos (valores em
+Planos: **Inicial** R$ 80, **Profissional** R$ 150 e **Fábrica** R$ 250 por mês, com 10, 30 e
+70 créditos de IA por mês; pacotes avulsos de 20 (R$ 15), 60 (R$ 39) e 150 (R$ 89) créditos (valores em
 `mp-backend/lib/planos.js`). Empresa nova tem **14 dias de teste grátis** (`orgs/{org}.testeAte`).
 
 - O dono assina em **Configurações → Assinatura** (vai para a página do Mercado Pago).
