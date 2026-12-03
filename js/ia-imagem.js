@@ -27,7 +27,7 @@ const IAImagem = (function () {
   }
 
   async function chamar(corpo) {
-    const base = urlBackend() || (typeof urlDoBackend === "function" ? await urlDoBackend() : "");
+    const base = urlBackend();
     if (!base) throw new Error("Falta a URL do servidor (Vercel): cadastre em Super Admin → Pagamentos (o mesmo backend do Mercado Pago).");
     const u = firebase.auth().currentUser;
     if (!u) throw new Error("Entre no painel de novo.");

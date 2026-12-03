@@ -188,18 +188,6 @@ service cloud.firestore {
     match /creditosIa/{org} {
       allow read: if ehMaster() || producaoDe(org) || (org == "raiz" && ehProducao());
       allow write: if ehMaster();
-      // Recibos dos créditos comprados/recebidos (só o backend grava).
-      match /recebidos/{id} {
-        allow read: if adminDe(org);
-        allow write: if false;
-      }
-    }
-
-    // Assinatura do sistema de cada empresa (plano, status, pago até).
-    // Só o backend (webhook do Mercado Pago) grava; a equipe e o master leem.
-    match /assinaturas/{org} {
-      allow read: if adminDe(org);
-      allow write: if ehMaster();
     }
 
     // Biblioteca de artes (js/biblioteca.js): imagens guardadas pela equipe
@@ -268,9 +256,7 @@ service cloud.firestore {
       // Nome, logo e cores da empresa: a loja pública precisa ler.
       allow read: if true;
       allow create, delete: if ehMaster();
-      // O dono muda nome/marca; teste grátis e isenção (cobrança) só o master.
-      allow update: if ehMaster() || (papelEm(org) == "dono"
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["isenta", "testeAte", "criadoEm"]));
+      allow update: if ehMaster() || papelEm(org) == "dono";
 
       match /membros/{uid} {
         allow read: if request.auth != null && (request.auth.uid == uid || adminDe(org));

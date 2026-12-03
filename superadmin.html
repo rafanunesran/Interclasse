@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-title" content="Interclasse" />
-<link rel="stylesheet" href="css/style.css?v=20261203c" />
+<link rel="stylesheet" href="css/style.css?v=20261203d" />
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"}}</script>
 </head>
 <body>
@@ -262,21 +262,6 @@
 
     <!-- ABA: CONFIGURAÇÕES (gerais + exportar) -->
     <section id="aba-config" class="secao-aba oculto">
-      <!-- Assinatura do sistema: dono/admin de uma empresa (js/assinatura.js). -->
-      <div class="card oculto" id="cardAssinatura">
-        <h2>Assinatura</h2>
-        <div id="conteudoAssinatura"></div>
-        <p id="msgAssinatura" class="oculto"></p>
-      </div>
-
-      <!-- Migração para empresas: só a conta master, com os dados na raiz (js/migracao-orgs.js). -->
-      <div class="card oculto" id="cardMigracaoOrgs">
-        <h2>Migrar para empresas</h2>
-        <p>Copia todos os dados atuais (times, camisetas, clientes, preços, produção, financeiro, equipe) para a empresa <strong>Interkicks</strong>, no formato que permite ter outras empresas no sistema. <strong>Nada é apagado</strong> e o site continua igual até a empresa ser ligada. Pode rodar de novo quantas vezes quiser.</p>
-        <button type="button" id="btnMigrarOrgs" class="primario">Copiar dados para a empresa</button>
-        <pre id="relatorioMigracao" style="max-height:320px;overflow:auto;white-space:pre-wrap"></pre>
-      </div>
-
       <!-- Empresas: só a conta master, no modo orgs (js/equipe.js). -->
       <div class="card oculto" id="cardEmpresas">
         <h2>Empresas</h2>
@@ -467,32 +452,30 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics-compat.js"></script>
-<script src="js/firebase-config.js?v=20261203c"></script>
-<script src="js/firebase-init.js?v=20261203c"></script>
-<script src="js/icones.js?v=20261203c"></script>
-<script src="js/utils.js?v=20261203c"></script>
-<script src="js/auth-admin.js?v=20261203c"></script>
-<script src="js/admin.js?v=20261203c"></script>
-<script src="js/movimentacoes.js?v=20261203c"></script>
-<script src="js/producao.js?v=20261203c"></script>
-<script src="js/eps.js?v=20261203c"></script>
-<script src="js/png-stream.js?v=20261203c"></script>
-<script src="js/tiff-stream.js?v=20261203c"></script>
-<script src="js/cor-icc.js?v=20261203c"></script>
-<script src="js/previa-eps.js?v=20261203c"></script>
-<script src="js/moldes.js?v=20261203c"></script>
-<script src="js/pasta-saida.js?v=20261203c"></script>
-<script src="js/imagem-ferramentas.js?v=20261203c"></script>
-<script src="js/biblioteca.js?v=20261203c"></script>
-<script src="js/ia-imagem.js?v=20261203c"></script>
-<script src="js/artes.js?v=20261203c"></script>
-<script src="js/nuvem.js?v=20261203c"></script>
-<script src="js/custo-impressao.js?v=20261203c"></script>
-<script src="js/mockup.js?v=20261203c"></script>
-<script src="js/backup.js?v=20261203c"></script>
-<script src="js/equipe.js?v=20261203c"></script>
-<script src="js/migracao-orgs.js?v=20261203c"></script>
-<script src="js/assinatura.js?v=20261203c"></script>
-<script src="js/pwa.js?v=20261203c"></script>
+<script src="js/firebase-config.js?v=20261203d"></script>
+<script src="js/firebase-init.js?v=20261203d"></script>
+<script src="js/icones.js?v=20261203d"></script>
+<script src="js/utils.js?v=20261203d"></script>
+<script src="js/auth-admin.js?v=20261203d"></script>
+<script src="js/admin.js?v=20261203d"></script>
+<script src="js/movimentacoes.js?v=20261203d"></script>
+<script src="js/producao.js?v=20261203d"></script>
+<script src="js/eps.js?v=20261203d"></script>
+<script src="js/png-stream.js?v=20261203d"></script>
+<script src="js/tiff-stream.js?v=20261203d"></script>
+<script src="js/cor-icc.js?v=20261203d"></script>
+<script src="js/previa-eps.js?v=20261203d"></script>
+<script src="js/moldes.js?v=20261203d"></script>
+<script src="js/pasta-saida.js?v=20261203d"></script>
+<script src="js/imagem-ferramentas.js?v=20261203d"></script>
+<script src="js/biblioteca.js?v=20261203d"></script>
+<script src="js/ia-imagem.js?v=20261203d"></script>
+<script src="js/artes.js?v=20261203d"></script>
+<script src="js/nuvem.js?v=20261203d"></script>
+<script src="js/custo-impressao.js?v=20261203d"></script>
+<script src="js/mockup.js?v=20261203d"></script>
+<script src="js/backup.js?v=20261203d"></script>
+<script src="js/equipe.js?v=20261203d"></script>
+<script src="js/pwa.js?v=20261203d"></script>
 </body>
 </html>

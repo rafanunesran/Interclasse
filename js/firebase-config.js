@@ -54,19 +54,8 @@ const AMBIENTE = (function () {
 })();
 
 // Dados separados por empresa (orgs/{orgId}/...). Ligado no teste e no
-// emulador. Na produção, liga quando PRODUCAO_EM_ORGS vira true — depois de
-// rodar a migração (Super Admin → Configurações → Migrar para empresas,
-// js/migracao-orgs.js). Fora da produção, ?orgs=0 desliga (para testar a
-// própria migração a partir dos dados na raiz).
-const PRODUCAO_EM_ORGS = false;
-const MODO_ORGS = (function () {
-  if (AMBIENTE === "producao") return PRODUCAO_EM_ORGS;
-  try {
-    return new URLSearchParams(window.location.search).get("orgs") !== "0";
-  } catch (e) {
-    return true;
-  }
-})();
+// emulador; a produção liga no dia da migração (ver js/orgs.js e o README).
+const MODO_ORGS = AMBIENTE !== "producao";
 
 // "emulador" = Firebase rodando no próprio computador (firebase emulators),
 // usado nos testes automáticos; usa os dados do projeto de teste como base.

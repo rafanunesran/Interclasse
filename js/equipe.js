@@ -143,7 +143,6 @@ function iniciarEmpresas() {
   elCardEmpresas.classList.remove("oculto");
   let orgsSnap = null;
   let creditos = {};
-  let assinaturasEmp = {};
   const desenhar = () => {
     if (!orgsSnap) return;
     const celCreditos = (id) => {
@@ -151,36 +150,18 @@ function iniciarEmpresas() {
       const txt = c && typeof c.saldo === "number" ? `<strong>${c.saldo}</strong>` : "sem limite";
       return `<td>${txt} <button type="button" class="secundario botao-pequeno" data-creditos="${escaparHtml(id)}">Créditos</button></td>`;
     };
-    const celPlano = (id, dados) => {
-      if (typeof situacaoDaEmpresa !== "function") return "<td></td>";
-      const sit = situacaoDaEmpresa(id, dados, assinaturasEmp[id]);
-      return `<td>${escaparHtml(sit.texto)}${id === ORG_PADRAO ? "" :
-        ` <button type="button" class="secundario botao-pequeno" data-prazo="${escaparHtml(id)}">+30 dias</button>` +
-        ` <button type="button" class="secundario botao-pequeno" data-isentar="${escaparHtml(id)}">${dados.isenta ? "Cobrar" : "Isentar"}</button>`}</td>`;
-    };
     const linhas = orgsSnap.docs.map((d) => {
       const atual = d.id === ORG_ID;
-      return `<tr><td>${escaparHtml(d.data().nome || d.id)}</td><td><code>${escaparHtml(d.id)}</code></td>${celPlano(d.id, d.data())}${celCreditos(d.id)}
+      return `<tr><td>${escaparHtml(d.data().nome || d.id)}</td><td><code>${escaparHtml(d.id)}</code></td>${celCreditos(d.id)}
         <td>${atual ? "<strong>aberta agora</strong>" : `<a href="superadmin.html?org=${encodeURIComponent(d.id)}">Abrir painel</a>`}</td></tr>`;
     });
     if (!orgsSnap.docs.some((d) => d.id === ORG_ID)) {
-      linhas.unshift(`<tr><td><em>(ainda sem cadastro)</em></td><td><code>${escaparHtml(ORG_ID)}</code></td><td></td>${celCreditos(ORG_ID)}<td><strong>aberta agora</strong></td></tr>`);
+      linhas.unshift(`<tr><td><em>(ainda sem cadastro)</em></td><td><code>${escaparHtml(ORG_ID)}</code></td>${celCreditos(ORG_ID)}<td><strong>aberta agora</strong></td></tr>`);
     }
-    elListaEmpresas.innerHTML = `<table class="tabela-equipe"><thead><tr><th>Empresa</th><th>Id</th><th>Plano</th><th>Créditos de IA</th><th></th></tr></thead><tbody>${linhas.join("")}</tbody></table>
+    elListaEmpresas.innerHTML = `<table class="tabela-equipe"><thead><tr><th>Empresa</th><th>Id</th><th>Créditos de IA</th><th></th></tr></thead><tbody>${linhas.join("")}</tbody></table>
       <p class="ajuda">Cada imagem gerada ou extraída pela IA gasta 1 crédito da empresa. "Sem limite": a empresa não paga por crédito (vale só o limite do dia do servidor).</p>`;
     elListaEmpresas.querySelectorAll("[data-creditos]").forEach((b) => (b.onclick = () => mudarCreditosIa(b.dataset.creditos, creditos[b.dataset.creditos])));
-    elListaEmpresas.querySelectorAll("[data-prazo]").forEach((b) => (b.onclick = () => estenderTesteEmpresa(b.dataset.prazo)));
-    elListaEmpresas.querySelectorAll("[data-isentar]").forEach((b) => (b.onclick = () => {
-      const d = orgsSnap.docs.find((x) => x.id === b.dataset.isentar);
-      db.collection("orgs").doc(b.dataset.isentar).update({ isenta: !(d && d.data().isenta) })
-        .catch((e) => { console.error(e); alert("Não foi possível gravar."); });
-    }));
   };
-  db.collection("assinaturas").onSnapshot((snap) => {
-    assinaturasEmp = {};
-    snap.forEach((d) => { assinaturasEmp[d.id] = d.data(); });
-    desenhar();
-  }, (e) => console.warn("Assinaturas:", e));
   db.collection("creditosIa").onSnapshot((snap) => {
     creditos = {};
     snap.forEach((d) => { creditos[d.id] = d.data(); });
@@ -193,21 +174,6 @@ function iniciarEmpresas() {
     console.warn("Empresas:", e);
     mostrarMensagem(elMsgEmpresas, "Não foi possível ler as empresas. Publique o firestore.rules atualizado.", "erro");
   });
-}
-
-// Estende o teste grátis de uma empresa em 30 dias (a partir de hoje ou do
-// fim do teste atual, o que for depois).
-async function estenderTesteEmpresa(org) {
-  try {
-    const ref = db.collection("orgs").doc(org);
-    const d = await ref.get();
-    const atual = d.exists && d.data().testeAte ? d.data().testeAte.toDate().getTime() : 0;
-    const novo = new Date(Math.max(Date.now(), atual) + 30 * 864e5);
-    await ref.update({ testeAte: firebase.firestore.Timestamp.fromDate(novo) });
-  } catch (e) {
-    console.error(e);
-    alert("Não foi possível gravar o prazo.");
-  }
 }
 
 // Dá (ou tira) créditos de IA de uma empresa. Vazio = sem limite.
@@ -251,10 +217,7 @@ if (elFormEmpresa) {
         mostrarMensagem(elMsgEmpresas, `Já existe uma empresa com o id "${id}". Use outro nome.`, "erro");
         return;
       }
-      // Teste grátis (js/assinatura.js): conta a partir de hoje.
-      const testeAte = new Date(Date.now() + DIAS_TESTE_PADRAO * 864e5);
-      await ref.set({ nome, criadoEm: firebase.firestore.FieldValue.serverTimestamp(),
-        testeAte: firebase.firestore.Timestamp.fromDate(testeAte) });
+      await ref.set({ nome, criadoEm: firebase.firestore.FieldValue.serverTimestamp() });
       if (email) {
         await db.collection("convites").doc(email).set({
           papel: "dono",
