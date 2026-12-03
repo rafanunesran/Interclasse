@@ -1386,17 +1386,42 @@ function renderizarBarraProducao() {
     <button type="button" class="primario" id="btnEnviarProducao">Enviar para a produção</button>
     <button type="button" class="secundario" id="btnLimparSelecao">Limpar seleção</button>
     ${htmlCustosPrevistosDaSelecao()}
+    ${typeof htmlEstimativaSelecao === "function" ? htmlEstimativaSelecao() : ""}
   `;
 
   const sel = elBarraProducao.querySelector("#prodDestino");
   sel.value = prodDestino || "__nova__";
-  sel.onchange = () => { prodDestino = sel.value; };
+  const estimar = () => {
+    if (typeof preencherEstimativaSelecao === "function")
+      preencherEstimativaSelecao(elBarraProducao.querySelector(".ci-estimativa-sel"), itensParaEstimativa(sel.value));
+  };
+  sel.onchange = () => { prodDestino = sel.value; estimar(); };
+  estimar();
 
   elBarraProducao.querySelector("#btnEnviarProducao").onclick = () => enviarSelecaoParaProducao();
   elBarraProducao.querySelector("#btnLimparSelecao").onclick = () => {
     selecaoProducao.clear();
     renderizarProducao();
   };
+}
+
+// Camisetas marcadas no formato de item de leva, somadas às que já estão na
+// leva de destino (o pedido ao fornecedor é o lote inteiro).
+function itensParaEstimativa(destino) {
+  const itens = new Map();
+  if (destino && destino !== "__nova__" && estadoLevas[destino])
+    estadoLevas[destino].itens.forEach((i) => { if (!itemAtual(i).removido) itens.set(i.id, i); });
+  selecaoProducao.forEach((chave) => {
+    const corte = chave.indexOf("/");
+    const timeId = chave.slice(0, corte);
+    const alunoId = chave.slice(corte + 1);
+    const estado = estadoTimes[timeId];
+    const aluno = estado && estado.alunos.find((a) => a.id === alunoId);
+    if (!aluno) return;
+    const id = idItemDePedido(timeId, alunoId);
+    itens.set(id, { id, origem: "pedido", timeId, alunoId, modelo: modeloDoTime(estado.time), tamanho: aluno.tamanho || "" });
+  });
+  return [...itens.values()];
 }
 
 // Custo previsto das camisetas marcadas: a mesma projeção do Financeiro para o

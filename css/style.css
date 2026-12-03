@@ -3581,3 +3581,10 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .reposicao-total { margin-right: auto; font-weight: 600; }
 .ci-modal .ci-faixa-atual td { background: rgba(46, 160, 67, .12); }
 .ci-modal .ci-faixa-passada td { opacity: .55; }
+/* Estimativa do fornecedor na barra de seleção da Produção (js/custo-impressao.js). */
+.ci-estimativa-sel { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 0.85rem; padding-top: 8px; border-top: 1px solid #bfdbfe; }
+.ci-estimativa-sel .ci-estimativa-detalhe { flex-basis: 100%; }
+.ci-estimativa-sel summary { cursor: pointer; font-size: 0.8rem; color: var(--azul); }
+.ci-estimativa-sel .ci-estimativa-corpo { max-height: 45vh; overflow: auto; background: #fff; border-radius: 8px; padding: 6px 10px; margin-top: 6px; }
+.ci-estimativa-sel .ci-faixa-atual td { background: rgba(46, 160, 67, .12); }
+.ci-estimativa-sel .ci-faixa-passada td { opacity: .55; }
