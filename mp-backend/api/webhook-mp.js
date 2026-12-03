@@ -94,7 +94,10 @@ module.exports = async (req, res) => {
 
         const lote = db.batch();
         alvo.itens.forEach((item, i) => {
-          const ref = baseDaOrg(alvo.org).collection(COL_TIMES).doc(item.timeId)
+          // Cobrança antiga (sem empresa na referência): depois da migração os
+          // times moram na empresa padrão (ORG_PADRAO na Vercel); a cobrança
+          // em si continua na raiz.
+          const ref = baseDaOrg(alvo.org || orgValida(process.env.ORG_PADRAO || "")).collection(COL_TIMES).doc(item.timeId)
             .collection("alunos").doc(item.alunoId);
           const parte = rateio ? rateio[i] : null;
           const apagar = admin.firestore.FieldValue.delete();

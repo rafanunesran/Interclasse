@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "firebase emulators:exec --only firestore --project demo-t \"node regras.test.mjs\"",
-    "e2e": "firebase emulators:exec --only firestore,auth --project interkicks-teste \"node e2e-empresas.cjs\""
+    "e2e": "firebase emulators:exec --only firestore,auth --project interkicks-teste \"node e2e-empresas.cjs\"",
+    "e2e-migracao": "firebase emulators:exec --only firestore,auth --project interkicks-teste \"node e2e-migracao.cjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^4.0.0",

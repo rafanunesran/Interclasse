@@ -87,8 +87,19 @@ Para vender o sistema a outras empresas, os dados de cada uma ficam separados em
   (referência `lote:<org>:<id>`); cobranças antigas (`lote:<id>`) continuam valendo.
 - A geração na nuvem manda o trabalho como `<org>__<id>`.
 
-Testes: `tools/testes-regras` (`npm test` para as regras, `npm run e2e` para o teste de
-ponta a ponta no emulador).
+### Migração da produção para empresas
+
+1. **Super Admin → Configurações → Migrar para empresas** (só a conta master vê, e só enquanto
+   os dados estão na raiz): copia tudo para `orgs/interkicks/...`. Nada é apagado; pode rodar
+   de novo, e a última rodada vale. O relatório confere raiz × empresa coleção por coleção.
+2. Logo depois de uma rodada sem falhas: `PRODUCAO_EM_ORGS = true` em `js/firebase-config.js`
+   (com a versão dos scripts subida) e, na Vercel, `ORG_PADRAO=interkicks` + republicar o
+   `mp-backend` (as cobranças antigas passam a marcar o pagamento na empresa).
+3. O que alguém gravar na raiz entre a cópia e o passo 2 fica para trás: rode a cópia de novo
+   imediatamente antes de ligar, num horário sem movimento.
+
+Testes: `tools/testes-regras` (`npm test` para as regras, `npm run e2e` e
+`npm run e2e-migracao` para os testes de ponta a ponta no emulador).
 
 ## Equipe (quem entra no painel)
 
