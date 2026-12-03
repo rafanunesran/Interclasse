@@ -87,6 +87,20 @@ Para vender o sistema a outras empresas, os dados de cada uma ficam separados em
   (referência `lote:<org>:<id>`); cobranças antigas (`lote:<id>`) continuam valendo.
 - A geração na nuvem manda o trabalho como `<org>__<id>`.
 
+### Assinatura (cobrança das empresas)
+
+Cada empresa paga uma mensalidade pelo Mercado Pago e pode comprar créditos de IA avulsos.
+Planos: **Inicial** R$ 199, **Profissional** R$ 349 e **Fábrica** R$ 499 por mês, com 20, 80 e
+200 créditos de IA por mês; pacotes avulsos de 50, 200 e 500 créditos (valores em
+`mp-backend/lib/planos.js`). Empresa nova tem **14 dias de teste grátis** (`orgs/{org}.testeAte`).
+
+- O dono assina em **Configurações → Assinatura** (vai para a página do Mercado Pago).
+- Teste acabando (3 dias ou menos) ou vencido: aviso no topo do painel. Vencido e sem assinatura:
+  não cria time novo; o que já existe continua funcionando.
+- A conta master vê o plano de cada empresa em **Empresas**, com **+30 dias** de teste e
+  **Isentar** (a empresa padrão é sempre isenta).
+- Detalhes do backend e dos avisos do Mercado Pago: `mp-backend/README.md`.
+
 ### Migração da produção para empresas
 
 1. **Super Admin → Configurações → Migrar para empresas** (só a conta master vê, e só enquanto

@@ -684,6 +684,12 @@ elFormCriarTime.addEventListener("submit", async (ev) => {
   const nome = document.getElementById("nomeNovoTime").value.trim();
   const senha = document.getElementById("senhaNovoTime").value.trim();
 
+  // Empresa com o teste grátis encerrado e sem assinatura (js/assinatura.js).
+  if (window.EMPRESA_VENCIDA) {
+    mostrarMensagem(elMsgCriarTime, "O teste grátis acabou: assine um plano em Configurações → Assinatura para criar times novos.", "erro");
+    return;
+  }
+
   if (!nome || !senha) return;
 
   let id = slugify(nome);

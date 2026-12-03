@@ -115,5 +115,19 @@ await r("org: dono B NAO muda nome de A", assertFails(updateDoc(doc(donoB,"orgs/
 await r("org: master cria empresa", assertSucceeds(setDoc(doc(master,"orgs/c"),{nome:"C"})));
 await r("org: dono A NAO cria empresa", assertFails(setDoc(doc(donoA,"orgs/d"),{nome:"D"})));
 await r("raiz: admin raiz le privado legado (grupo)", assertSucceeds(getDoc(doc(adm2,"turmas/legado/privado/acesso"))));
+
+// ---------- Assinaturas ----------
+await env.withSecurityRulesDisabled(async (c) => {
+  await setDoc(doc(c.firestore(),"assinaturas/a"), { plano:"inicial", status:"ativa" });
+  await setDoc(doc(c.firestore(),"creditosIa/a/recebidos/p1"), { creditos:50 });
+});
+await r("assinatura: dono A le a de A", assertSucceeds(getDoc(doc(donoA,"assinaturas/a"))));
+await r("assinatura: dono B NAO le a de A", assertFails(getDoc(doc(donoB,"assinaturas/a"))));
+await r("assinatura: dono A NAO grava a propria", assertFails(setDoc(doc(donoA,"assinaturas/a"),{status:"ativa", plano:"fabrica"})));
+await r("assinatura: master le todas", assertSucceeds(getDocs(collection(master,"assinaturas"))));
+await r("assinatura: dono A le recibos de A", assertSucceeds(getDocs(collection(donoA,"creditosIa/a/recebidos"))));
+await r("assinatura: dono A NAO grava recibo", assertFails(setDoc(doc(donoA,"creditosIa/a/recebidos/p2"),{creditos:999})));
+await r("assinatura: dono A NAO muda o proprio saldo", assertFails(setDoc(doc(donoA,"creditosIa/a"),{saldo:9999})));
+await r("assinatura: dono A NAO se isenta", assertFails(updateDoc(doc(donoA,"orgs/a"),{isenta:true})));
 await env.cleanup();
 if (falhas) { console.error(falhas + " teste(s) falharam"); process.exit(1); }

@@ -7,6 +7,7 @@
 // quanto de fato entrou na conta e não só o preço da camiseta.
 const crypto = require("crypto");
 const { db, admin, COL_TIMES, orgValida, baseDaOrg } = require("../lib/firebase");
+const { tratarPreapproval, tratarPagamentoAutorizado, tratarCompraCreditos } = require("../lib/assinaturas");
 
 module.exports = async (req, res) => {
   try {
@@ -72,8 +73,22 @@ module.exports = async (req, res) => {
         externalReference = ordem.external_reference;
         pagamentoId = pgOk ? pgOk.id : null;
       }
+    } else if (tipo === "subscription_preapproval" || tipo === "preapproval") {
+      // Assinatura do sistema criada/autorizada/pausada/cancelada.
+      await tratarPreapproval(dataId);
+      return res.status(200).end();
+    } else if (tipo === "subscription_authorized_payment" || tipo === "authorized_payment") {
+      // Mensalidade da assinatura cobrada.
+      await tratarPagamentoAutorizado(dataId);
+      return res.status(200).end();
     } else {
       // Outros tipos de aviso: ignorar (respondendo 200 para o MP aceitar).
+      return res.status(200).end();
+    }
+
+    // Compra de créditos de IA (não é camiseta).
+    if (externalReference && String(externalReference).startsWith("creditos:")) {
+      await tratarCompraCreditos(externalReference, pagamentoId);
       return res.status(200).end();
     }
 

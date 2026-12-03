@@ -134,3 +134,27 @@ dono/admin/produção da empresa) consegue chamar — o site manda o ID token do
 Cada imagem gerada ou extraída é anotada em `usoIa` (na empresa ou na raiz) com o dia, quem
 pediu e o modelo — é a base para cobrar créditos depois. O site usa a mesma URL do backend
 cadastrada em **Super Admin → Pagamentos**.
+
+
+## Assinatura do sistema e créditos de IA (`api/assinatura.js`)
+
+Cada empresa paga uma **mensalidade** pelo Mercado Pago (assinatura recorrente,
+`/preapproval`) e pode comprar **créditos de IA** avulsos (Checkout Pro). Planos e
+pacotes ficam em `lib/planos.js` (preço, limites, créditos por mês, 14 dias de teste).
+
+- `POST /api/assinatura { acao: "planos" }` — lista os planos (sem login).
+- `{ org, acao: "assinar", plano, emailPagador, retornoUrl }` — só o dono; devolve a URL do MP.
+- `{ org, acao: "cancelar" }` — só o dono.
+- `{ org, acao: "comprarCreditos", pacote, retornoUrl }` — dono ou administrador.
+
+O webhook (`api/webhook-mp.js` → `lib/assinaturas.js`) grava `assinaturas/{org}` (plano,
+status, pago até) e soma em `creditosIa/{org}.saldo` — cada pagamento uma vez só
+(`creditosIa/{org}/recebidos/{id}`). Referências: `assinatura:<org>:<plano>` e
+`creditos:<org>:<pacote>`.
+
+**Para ligar:** no painel do Mercado Pago (Suas integrações → sua aplicação → Webhooks),
+marque também os eventos **Planos e assinaturas** (`subscription_preapproval` e
+`subscription_authorized_payment`), com a mesma URL `/api/webhook-mp`, e republique o backend.
+
+Teste: `firebase emulators:exec --only firestore --project interkicks-teste "node test/assinaturas.test.cjs"`
+(com `firebase-admin` instalado).
