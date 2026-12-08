@@ -256,6 +256,245 @@ const FerramentasImagem = (function () {
     return out;
   }
 
+  // ---------------- Ampliar com IA (super-resolução) ----------------
+  // Rede ESRGAN/RDN (UpscalerJS, licença MIT) rodando no navegador com o
+  // TensorFlow.js (WebGL): recria bordas e texturas em vez de só esticar os
+  // pixels. A imagem passa em pedaços de 128 px (com margem, sem emendas).
+  // A transparência é ampliada à parte (bordas nítidas) e juntada no fim.
+  // Sem WebGL (ou sem internet para baixar o modelo), cai no `ampliar` comum.
+  const IA_TFJS = "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js";
+  const IA_MODELO = (tipo, s) => `https://cdn.jsdelivr.net/npm/@upscalerjs/esrgan-${tipo}@1.0.0/models/x${s}/model.json`;
+  const IA_PEDACO = 128, IA_MARGEM = 8;
+  const modelosIa = {};
+
+  function carregarTf() {
+    if (window.tf) return Promise.resolve(window.tf);
+    if (!carregarTf.p) {
+      carregarTf.p = new Promise((ok, falha) => {
+        const s = document.createElement("script");
+        s.src = IA_TFJS;
+        s.onload = () => (window.tf ? ok(window.tf) : falha(new Error("TensorFlow.js não carregou.")));
+        s.onerror = () => { carregarTf.p = null; falha(new Error("Não foi possível baixar a IA de ampliar (sem internet?).")); };
+        document.head.appendChild(s);
+      });
+    }
+    return carregarTf.p;
+  }
+
+  // O modelo fica guardado no navegador (IndexedDB) depois da 1ª vez.
+  async function modeloIa(tf, tipo, s) {
+    const k = tipo + s;
+    if (!modelosIa[k]) {
+      modelosIa[k] = (async () => {
+        const local = "indexeddb://interkicks-esrgan-" + tipo + "-x" + s;
+        try { return await tf.loadLayersModel(local); } catch (e) { /* ainda não guardado */ }
+        const m = await tf.loadLayersModel(IA_MODELO(tipo, s));
+        try { await m.save(local); } catch (e) { /* sem espaço: baixa de novo da próxima vez */ }
+        return m;
+      })().catch((e) => { delete modelosIa[k]; throw e; });
+    }
+    return modelosIa[k];
+  }
+
+  async function iaDisponivel() {
+    try {
+      const tf = await carregarTf();
+      await tf.ready();
+      if (tf.getBackend() !== "webgl") {
+        try { await tf.setBackend("webgl"); await tf.ready(); } catch (e) { /* fica no que tiver */ }
+      }
+      return tf.getBackend() === "webgl" ? tf : null;
+    } catch (e) {
+      console.warn(e);
+      return null;
+    }
+  }
+
+  function temTransparencia(src) {
+    const d = src.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, src.width, src.height).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i] < 255) return true;
+    return false;
+  }
+
+  // Cor opaca para a rede: a cor da borda do desenho "escorre" para as áreas
+  // transparentes (sem halo preto ou branco em volta depois de ampliar).
+  function semTransparencia(src) {
+    const c = novoCanvas(src.width, src.height);
+    const ctx = c.getContext("2d");
+    const [r, g, b] = corMedia(src);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(0, 0, c.width, c.height);
+    if ("filter" in ctx) {
+      [32, 16, 8, 4, 2].forEach((px) => {
+        ctx.filter = `blur(${px}px)`;
+        ctx.drawImage(src, 0, 0);
+        ctx.drawImage(src, 0, 0);
+      });
+      ctx.filter = "none";
+    }
+    ctx.drawImage(src, 0, 0);
+    return c;
+  }
+
+  function corMedia(src) {
+    const d = reduzir(src, 64).getContext("2d", { willReadFrequently: true }).getImageData(0, 0, Math.min(64, src.width), Math.min(64, src.height)).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3] / 255;
+      r += d[i] * a; g += d[i + 1] * a; b += d[i + 2] * a; n += a;
+    }
+    return n ? [r / n, g / n, b / n].map(Math.round) : [255, 255, 255];
+  }
+
+  // A transparência como imagem cinza (opaca), para ampliar igual à cor.
+  function canalAlfa(src) {
+    const c = novoCanvas(src.width, src.height);
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    const d = src.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
+    const p = d.data;
+    for (let i = 0; i < p.length; i += 4) { p[i] = p[i + 1] = p[i + 2] = p[i + 3]; p[i + 3] = 255; }
+    ctx.putImageData(d, 0, 0);
+    return c;
+  }
+
+  // Passa a imagem opaca `src` pela rede (escala inteira `s`: 2, 3 ou 4).
+  async function rodarRede(tf, modelo, src, s, progresso) {
+    const W = src.width * s, H = src.height * s;
+    const out = novoCanvas(W, H);
+    const octx = out.getContext("2d");
+    const sctx = src.getContext("2d", { willReadFrequently: true });
+    const nx = Math.ceil(src.width / IA_PEDACO), ny = Math.ceil(src.height / IA_PEDACO);
+    let feitos = 0;
+    for (let ty = 0; ty < ny; ty++) {
+      for (let tx = 0; tx < nx; tx++) {
+        const x0 = tx * IA_PEDACO, y0 = ty * IA_PEDACO;
+        const w = Math.min(IA_PEDACO, src.width - x0), h = Math.min(IA_PEDACO, src.height - y0);
+        const xa = Math.max(0, x0 - IA_MARGEM), ya = Math.max(0, y0 - IA_MARGEM);
+        const xb = Math.min(src.width, x0 + w + IA_MARGEM), yb = Math.min(src.height, y0 + h + IA_MARGEM);
+        const img = sctx.getImageData(xa, ya, xb - xa, yb - ya);
+        const t = tf.tidy(() => {
+          const ent = tf.browser.fromPixels(img).toFloat().expandDims(0);
+          const sai = modelo.predict(ent).clipByValue(0, 255).squeeze();
+          return sai.slice([(y0 - ya) * s, (x0 - xa) * s, 0], [h * s, w * s, 3]).round().toInt();
+        });
+        const px = await t.data();
+        t.dispose();
+        const pedaco = new ImageData(w * s, h * s);
+        const d = pedaco.data;
+        for (let i = 0, j = 0; i < px.length; i += 3, j += 4) {
+          d[j] = px[i]; d[j + 1] = px[i + 1]; d[j + 2] = px[i + 2]; d[j + 3] = 255;
+        }
+        octx.putImageData(pedaco, x0 * s, y0 * s);
+        feitos++;
+        if (progresso) progresso(feitos / (nx * ny));
+        await pausa();
+      }
+    }
+    return out;
+  }
+
+  // Redimensiona com suavização alta (para o tamanho exato pedido).
+  function redimensionar(src, W, H) {
+    if (src.width === W && src.height === H) return src;
+    let atual = src;
+    // Reduzir muito de uma vez serrilha: em passos de metade.
+    while (atual.width / 2 > W && atual.height / 2 > H) {
+      const c = novoCanvas(atual.width / 2, atual.height / 2);
+      const cx = c.getContext("2d");
+      cx.imageSmoothingQuality = "high";
+      cx.drawImage(atual, 0, 0, c.width, c.height);
+      atual = c;
+    }
+    const c = novoCanvas(W, H);
+    const cx = c.getContext("2d");
+    cx.imageSmoothingEnabled = true;
+    cx.imageSmoothingQuality = "high";
+    cx.drawImage(atual, 0, 0, W, H);
+    return c;
+  }
+
+  // Amplia `src` pelo `fator` (qualquer, > 1) com a IA. Devolve
+  // { canvas, metodo: "ia" | "comum" }. Fatores acima de 4: a IA faz 4× e o
+  // resto é reamostragem com nitidez.
+  async function ampliarIa(src, fator, progresso) {
+    let f = Math.min(fator, MAX_LADO / Math.max(src.width, src.height), Math.sqrt(MAX_PIXELS / (src.width * src.height)));
+    const W = Math.round(src.width * f), H = Math.round(src.height * f);
+    const tf = await iaDisponivel();
+    if (!tf) {
+      const c = await ampliar(src, f, "desenho", progresso);
+      return { canvas: c, metodo: "comum" };
+    }
+    const s = f <= 2 ? 2 : f <= 3 ? 3 : 4;
+    // Imagem grande: o modelo mais leve (bem mais rápido, quase igual).
+    const tipo = src.width * src.height > 2.5e6 ? "slim" : "medium";
+    const avisar = (ini, peso) => (x) => progresso && progresso(ini + x * peso);
+    try {
+      const modelo = await modeloIa(tf, tipo, s);
+      const alfa = temTransparencia(src);
+      // Até 4×: reduz o resultado da rede para o tamanho exato; acima, fica no 4×.
+      const wi = f > s ? src.width * s : W, hi = f > s ? src.height * s : H;
+      const cor = await rodarRede(tf, modelo, alfa ? semTransparencia(src) : src, s, avisar(0, alfa ? 0.7 : 1));
+      let res = redimensionar(cor, wi, hi);
+      if (alfa) {
+        const a = await rodarRede(tf, modelo, canalAlfa(src), s, avisar(0.7, 0.3));
+        res = juntarAlfa(res, redimensionar(a, wi, hi));
+      }
+      if (f > s) {
+        // O que passa de 4×: reamostragem com nitidez por cima da IA.
+        res = await ampliar(res, W / res.width, alfa ? "desenho" : "foto");
+      }
+      return { canvas: res, metodo: "ia" };
+    } catch (e) {
+      console.warn("IA de ampliar falhou; usando a ampliação comum.", e);
+      const c = await ampliar(src, f, "desenho", progresso);
+      return { canvas: c, metodo: "comum" };
+    }
+  }
+
+  // Põe o cinza de `alfa` como transparência de `cor` (mesmo tamanho).
+  function juntarAlfa(cor, alfa) {
+    const ctx = cor.getContext("2d", { willReadFrequently: true });
+    const d = ctx.getImageData(0, 0, cor.width, cor.height);
+    const a = alfa.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, cor.width, cor.height).data;
+    const p = d.data;
+    for (let i = 0; i < p.length; i += 4) p[i + 3] = a[i];
+    ctx.putImageData(d, 0, 0);
+    return cor;
+  }
+
+  // Ao acrescentar uma imagem: se ela fica com menos de `dpiMin` no tamanho
+  // em que vai ser impressa, amplia com a IA até chegar lá. `larguraMm(w, h)`
+  // diz a largura impressa (mm) para a imagem de w × h px. Só PNG (TIFF CMYK
+  // e EPS ficam como estão). Devolve null (não precisou) ou
+  // { file, dpiAntes, dpiDepois, metodo }.
+  const DPI_MINIMO = 400;
+  async function garantirDpi(file, opcoes) {
+    const o = opcoes || {};
+    const dpiMin = o.dpiMin || DPI_MINIMO;
+    if (!file || !(/\.png$/i.test(file.name || "") || file.type === "image/png")) return null;
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (e) { return null; }
+    const w = bmp.width, h = bmp.height;
+    const mm = typeof o.larguraMm === "function" ? o.larguraMm(w, h) : Number(o.larguraMm);
+    if (!(mm > 0)) { if (bmp.close) bmp.close(); return null; }
+    const dpiDe = (px) => Math.round(px / (mm / 25.4));
+    const dpiAntes = dpiDe(w);
+    if (dpiAntes >= dpiMin) { if (bmp.close) bmp.close(); return null; }
+    const src = novoCanvas(w, h);
+    src.getContext("2d").drawImage(bmp, 0, 0);
+    if (bmp.close) bmp.close();
+    const fator = (dpiMin / dpiAntes) * 1.01; // folga para o arredondamento
+    const andamento = o.progresso || (() => {});
+    andamento("aumentando a resolução com IA (" + dpiAntes + " → " + dpiMin + " dpi)…");
+    const r = await ampliarIa(src, fator, (x) => andamento(`aumentando a resolução com IA ${Math.round(x * 100)}%…`));
+    if (r.canvas.width <= w) return null; // já no limite de tamanho
+    andamento("gravando o PNG ampliado…");
+    const dpiDepois = dpiDe(r.canvas.width);
+    const blob = await pngComDpi(await canvasParaBlob(r.canvas), dpiDepois);
+    const nome = (file.name || "imagem.png").replace(/\.png$/i, "") + "-hd.png";
+    return { file: new File([blob], nome, { type: "image/png" }), dpiAntes, dpiDepois, metodo: r.metodo, larguraPx: r.canvas.width, alturaPx: r.canvas.height };
+  }
+
   // Desfoque de caixa em 2 passadas (perto de um gaussiano), separável.
   function desfocar(src, w, h, r) {
     let a = src, b = new Float32Array(src.length);
@@ -958,15 +1197,15 @@ const FerramentasImagem = (function () {
 
   // -------- Ampliar --------
   function montarAmpliar(o) {
-    const op = { fator: 2, modo: "foto" };
+    const op = { fator: 2, modo: "ia" };
     o.ajustes.innerHTML = `
       <div class="ferr-campo">Aumentar
         <div class="ferr-opcoes" data-grupo="fator">
           <button type="button" data-val="2" class="ativo">2×</button><button type="button" data-val="3">3×</button><button type="button" data-val="4">4×</button></div></div>
       <div class="ferr-campo">Tipo de imagem
         <div class="ferr-opcoes" data-grupo="modo">
-          <button type="button" data-val="foto" class="ativo">Foto</button><button type="button" data-val="desenho">Desenho / logo</button></div></div>
-      <p class="pix-ajuda">Aumenta a resolução e reforça a nitidez das bordas para a impressão não sair serrilhada. Não inventa detalhes que a imagem não tem: para logos, o Vetorizar costuma ficar melhor.</p>
+          <button type="button" data-val="ia" class="ativo">IA (super-resolução)</button><button type="button" data-val="foto">Foto</button><button type="button" data-val="desenho">Desenho / logo</button></div></div>
+      <p class="pix-ajuda">IA: uma rede neural (ESRGAN) recria bordas e texturas no tamanho maior, no próprio navegador (a 1ª vez baixa o modelo, uns 3 MB). Foto e Desenho só esticam e reforçam a nitidez. Para logos de cores chapadas, o Vetorizar também é uma boa saída.</p>
       <p class="pix-ajuda" data-dpi></p>`;
     // Prévia: um pedaço do meio em tamanho real (antes | depois).
     let vez = 0;
@@ -976,7 +1215,7 @@ const FerramentasImagem = (function () {
       const lado = Math.min(o.src.width, o.src.height, Math.round(260 / f));
       const rx = Math.round((o.src.width - lado) / 2), ry = Math.round((o.src.height - lado) / 2);
       const pedaco = recortar(o.src, { x: rx, y: ry, w: lado, h: lado });
-      const depois = await ampliar(pedaco, f, op.modo);
+      const depois = op.modo === "ia" ? (await ampliarIa(pedaco, f)).canvas : await ampliar(pedaco, f, op.modo);
       if (minha !== vez) return;
       const c = novoCanvas(depois.width * 2 + 12, depois.height);
       const ctx = c.getContext("2d");
@@ -993,7 +1232,8 @@ const FerramentasImagem = (function () {
     ligarAjustes(o.ajustes, op, atualizar);
     atualizar();
     botaoAplicar(o, async (andamento) => {
-      const c = await ampliar(o.src, Number(op.fator), op.modo, (f) => andamento(`Ampliando ${Math.round(f * 100)}%…`));
+      const prog = (f) => andamento(`Ampliando ${Math.round(f * 100)}%…`);
+      const c = op.modo === "ia" ? (await ampliarIa(o.src, Number(op.fator), prog)).canvas : await ampliar(o.src, Number(op.fator), op.modo, prog);
       andamento("Gravando o PNG…");
       const blob = await pngComDpi(await canvasParaBlob(c), o.dpiDe(c.width));
       return { file: new File([blob], nomeCom(o.nome, "ampliada", "png"), { type: "image/png" }) };
@@ -1022,5 +1262,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
 })();

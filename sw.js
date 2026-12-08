@@ -5,7 +5,7 @@
 // precisam de conexão. Só mexe em GET do próprio site; Firebase, Mercado Pago
 // e CDNs passam direto.
 
-const VERSAO = "20261203g";
+const VERSAO = "20261208a";
 const CACHE = "interclasse-" + VERSAO;
 const GUARDAR = /\.(html|js|css|png|svg|webp|webmanifest|ttf|woff2?)$/i;
 

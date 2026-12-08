@@ -1403,7 +1403,7 @@ async function adicionarElementoExtra(timeId, gol, pecaId) {
   const marcar = (t) => marcarEnvio(timeId, "extra-novo", t ? "Imagem extra: " + t : "", gol);
   let arquivo;
   try {
-    arquivo = await escolherImagemDeElemento(marcar);
+    arquivo = await escolherImagemDeElemento(marcar, undefined, () => b.w * 0.3 * escalaAteMaiorTamanho(pecaId));
   } finally {
     marcar("");
   }
@@ -1498,7 +1498,10 @@ function criarSlotExtra(timeId, peca, el, prod, gol) {
     const marcar = (t) => marcarEnvio(timeId, "extra-novo", t ? "Imagem extra: " + t : "", gol);
     let novo;
     try {
-      novo = await escolherImagemDeElemento(marcar);
+      const k = escalaAteMaiorTamanho(peca.id);
+      const cx = el.caixa || {};
+      novo = await escolherImagemDeElemento(marcar, undefined,
+        (wPx, hPx) => (cx.w > 0 && cx.h > 0 ? k * Math.min(cx.w, cx.h * wPx / hPx) : 0));
     } finally {
       marcar("");
     }
@@ -2147,7 +2150,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261203g";
+const VERSAO_MOCKUP3D = "20261208a";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -5085,7 +5088,10 @@ function gravarCaixaLayout(el, m, caixa) {
 }
 
 // Imagem própria de um elemento: PNG (600 dpi) ou EPS, enviado ao Drive.
-async function escolherImagemDeElemento(progresso, arquivoDado) {
+// `larguraMm(wPx, hPx)`: largura (mm) em que o PNG vai ser impresso no
+// maior tamanho. Abaixo de 400 dpi nela, a imagem é ampliada com IA antes
+// de subir (FerramentasImagem.garantirDpi) e o arquivo leva `ampliada`.
+async function escolherImagemDeElemento(progresso, arquivoDado, larguraMm) {
   if (!exigirDriveProducao()) return null;
   const file = arquivoDado || await escolherArquivos(".png,image/png,.tif,.tiff,image/tiff,.eps,.ps,application/postscript");
   if (!file) return null;
@@ -5100,8 +5106,22 @@ async function escolherImagemDeElemento(progresso, arquivoDado) {
       if (d.semPrevia) alert("A imagem foi enviada, mas a prévia não pôde ser desenhada. Ela aparece como uma caixa no editor.");
       return { formato: "eps", partes: d.partes, epsId: d.epsId, bbox: d.bbox, previaUrl: d.previaUrl, nomeArquivo: d.nomeArquivo };
     }
-    const d = await enviarPngProducao(file, pref, progresso || ((t) => estadoSalvarLayout(t ? "Imagem: " + t : "")));
-    return d ? { formato: "png", ...d } : null;
+    const marcar = progresso || ((t) => estadoSalvarLayout(t ? "Imagem: " + t : ""));
+    let hd = null;
+    if (larguraMm) {
+      try {
+        hd = await FerramentasImagem.garantirDpi(file, { larguraMm, progresso: marcar });
+      } catch (e) {
+        console.warn("Não foi possível ampliar a imagem:", e);
+      }
+    }
+    const d = await enviarPngProducao(hd ? hd.file : file, pref, marcar);
+    if (!d) return null;
+    if (hd) {
+      d.ampliada = { dpiAntes: hd.dpiAntes, dpiDepois: hd.dpiDepois, metodo: hd.metodo, nomeOriginal: file.name || "" };
+      avisoAmpliada(d.ampliada);
+    }
+    return { formato: "png", ...d };
   } catch (e) {
     console.error(e);
     alert(e.message || "Não foi possível enviar a imagem.");
@@ -5130,10 +5150,12 @@ function htmlFerramentasImagem(el, c) {
   if (!a.partes && !a.previaUrl) return "";
   const area = areaDaImagemNaCaixa(el, c);
   const dpi = a.larguraPx && area.w ? Math.round(a.larguraPx / (area.w / 25.4)) : 0;
-  const nivel = !dpi ? "" : dpi >= 300 ? "bom" : dpi >= 150 ? "medio" : "ruim";
+  const nivel = !dpi ? "" : dpi >= FerramentasImagem.DPI_MINIMO ? "bom" : dpi >= 200 ? "medio" : "ruim";
+  const amp = a.ampliada;
   return `<div class="ferr-img-botoes" role="group" aria-label="Ferramentas da imagem">${Object.keys(FerramentasImagem.TITULOS).map((k) =>
     `<button type="button" class="secundario" data-ferr-img="${k}">${icone(FerramentasImagem.ICONES[k])} ${FerramentasImagem.TITULOS[k]}</button>`).join("")}</div>
-    ${dpi ? `<p class="pix-ajuda ferr-dpi ${nivel}">Resolução na peça: <strong>${dpi} dpi</strong>${nivel === "ruim" ? " — baixa para imprimir; use Ampliar ou Vetorizar" : nivel === "medio" ? " — dá para melhorar com Ampliar" : ""}</p>` : ""}
+    ${dpi ? `<p class="pix-ajuda ferr-dpi ${nivel}">Resolução na peça: <strong>${dpi} dpi</strong>${nivel === "ruim" ? " — baixa para imprimir; use Ampliar (IA) ou Vetorizar" : nivel === "medio" ? ` — abaixo de ${FerramentasImagem.DPI_MINIMO}; use Ampliar (IA)` : ""}</p>` : ""}
+    ${amp ? `<p class="pix-ajuda ferr-ampliada">${icone("sparkles")} ${amp.metodo === "ia" ? "Ampliada com IA" : "Ampliada"} ao subir: ${amp.dpiAntes} → ${amp.dpiDepois} dpi</p>` : ""}
     ${a.original ? `<div class="arte-botoes-el"><button type="button" class="secundario" data-ferr-original>${icone("undo-2")} Voltar ao original</button></div>` : ""}`;
 }
 
@@ -5198,6 +5220,38 @@ async function voltarImagemOriginal(el, elT, c, m) {
   renderizarPainelLayout();
 }
 
+// Quanto a peça cresce do tamanho `tam` (o base, se não vier) até o maior
+// tamanho com molde: os elementos acompanham, e a imagem precisa de dpi lá.
+function escalaAteMaiorTamanho(pecaId, tam) {
+  const moldes = moldesConfig.pecas[pecaId] || {};
+  const ref = moldes[tam || moldesConfig.tamanhoBase];
+  if (!ref || !ref.bbox) return 1;
+  const r = EPS.tamanhoMmDoBbox(ref.bbox);
+  let k = 1;
+  Object.values(moldes).forEach((mo) => {
+    if (!mo || !mo.bbox) return;
+    const d = EPS.tamanhoMmDoBbox(mo.bbox);
+    if (r.w > 0) k = Math.max(k, d.w / r.w);
+    if (r.h > 0) k = Math.max(k, d.h / r.h);
+  });
+  return k;
+}
+
+// Aviso rápido (canto da tela) de que a imagem subiu ampliada.
+function avisoAmpliada(info) {
+  const txt = info.metodo === "ia"
+    ? `Imagem ampliada com IA: ${info.dpiAntes} → ${info.dpiDepois} dpi no tamanho impresso.`
+    : `Imagem ampliada (sem IA neste navegador): ${info.dpiAntes} → ${info.dpiDepois} dpi.`;
+  estadoSalvarLayout(txt);
+  const el = document.createElement("div");
+  el.className = "aviso-ampliada";
+  el.setAttribute("role", "status");
+  el.innerHTML = `${icone("sparkles")} <span>${escapeHtmlAdmin(txt)}</span>`;
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add("saindo"), 6500);
+  setTimeout(() => el.remove(), 7000);
+}
+
 // Proporção (altura / largura) do arquivo de uma imagem própria.
 function proporcaoDoArquivo(a) {
   if (a && a.formato === "eps" && a.bbox) {
@@ -5224,7 +5278,15 @@ async function aplicarElementosNosMoldes(itens) {
       if (!mb || !mb.bbox) { semMolde.push(it.nome); continue; }
       const b = EPS.tamanhoMmDoBbox(mb.bbox);
       estadoSalvarLayout(`IA: enviando ${n + 1} de ${itens.length} (${it.nome})…`);
-      const arquivo = await escolherImagemDeElemento(() => {}, it.file);
+      const k = escalaAteMaiorTamanho(it.peca);
+      const r0 = it.rel || { x: 0.3, y: 0.25, w: 0.4, h: 0.4 };
+      const arquivo = await escolherImagemDeElemento((t) => estadoSalvarLayout(t ? `IA: ${it.nome}: ${t}` : ""), it.file, (wPx, hPx) => {
+        const prop = hPx / wPx;
+        if (it.fundo) return k * Math.max(b.w, b.h / prop);
+        let w = r0.w * b.w;
+        if (r0.h * b.h > 0 && w * prop > r0.h * b.h * 1.3) w = r0.h * b.h / prop;
+        return k * w;
+      });
       if (!arquivo) continue;
       const prop = proporcaoDoArquivo(arquivo);
       let caixa;
@@ -5268,9 +5330,10 @@ async function adicionarImagemLayout(arquivoDado, ponto) {
   }
   // Um arquivo já no Drive (da biblioteca) entra como está.
   const jaEnviado = arquivoDado && !(arquivoDado instanceof Blob) && arquivoDado.formato;
-  const arquivo = jaEnviado ? arquivoDado : await escolherImagemDeElemento(undefined, arquivoDado);
-  if (!arquivo) return;
   const b = m.base;
+  const k = escalaAteMaiorTamanho(layoutPeca);
+  const arquivo = jaEnviado ? arquivoDado : await escolherImagemDeElemento(undefined, arquivoDado, () => b.w * 0.3 * k);
+  if (!arquivo) return;
   const w = b.w * 0.3;
   const caixa = { x: (b.w - w) / 2, y: b.h * 0.3, w, h: w * proporcaoDoArquivo(arquivo) };
   if (ponto) {
@@ -5833,7 +5896,10 @@ function renderizarPainelLayout() {
   const btTrocar = box.querySelector("[data-trocar-imagem]");
   if (btTrocar) {
     btTrocar.onclick = async () => {
-      const arquivo = await escolherImagemDeElemento();
+      const k = escalaAteMaiorTamanho(layoutPeca, m.tam);
+      const livre = EPS.imagemLivre(elT);
+      const arquivo = await escolherImagemDeElemento(undefined, undefined,
+        (wPx, hPx) => k * (livre ? Math.max(c.w, c.h * wPx / hPx) : Math.min(c.w, c.h * wPx / hPx)));
       if (arquivo) gravarEstiloElemento(el.id, "arquivo", arquivo);
     };
   }

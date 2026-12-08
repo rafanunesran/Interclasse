@@ -3452,6 +3452,12 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .ferr-dpi.bom strong { color: #16a34a; }
 .ferr-dpi.medio strong { color: #d97706; }
 .ferr-dpi.ruim strong { color: #dc2626; }
+.ferr-ampliada { display: flex; align-items: center; gap: 6px; color: #7c3aed; }
+.ferr-ampliada svg { width: 14px; height: 14px; flex: none; }
+.aviso-ampliada { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 1300; display: flex; align-items: center; gap: 8px; max-width: min(92vw, 520px);
+  padding: 10px 16px; border-radius: 10px; background: #1f1b2e; color: #fff; font-size: 0.88rem; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); border: 1px solid #7c3aed; transition: opacity 0.4s; }
+.aviso-ampliada svg { width: 16px; height: 16px; color: #c4b5fd; flex: none; }
+.aviso-ampliada.saindo { opacity: 0; }
 .ferr-img-fundo { position: fixed; inset: 0; z-index: 1200; background: rgba(8, 9, 12, 0.72); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .ferr-img {
   width: min(1100px, 100%); height: min(760px, 100%); display: flex; flex-direction: column; border-radius: 14px; overflow: hidden;
