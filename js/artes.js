@@ -1672,7 +1672,7 @@ async function enviarPngProducao(file, pref, marcar, pecaId) {
   }
   return {
     partes: env.partes, nomeArquivo: file.name,
-    larguraPx: info.largura, alturaPx: info.altura, dpi: info.dpi || 600, previaUrl,
+    larguraPx: info.largura, alturaPx: info.altura, dpi: info.dpi || 600, ...(info.dpi ? {} : { semDpi: true }), previaUrl,
     ...(tiff ? { tipoArquivo: "tiff", cmyk: !!info.cmyk } : { tipoArquivo: "png" })
   };
 }
@@ -2150,7 +2150,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261208d";
+const VERSAO_MOCKUP3D = "20261208e";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -5416,10 +5416,25 @@ async function adicionarImagemLayout(arquivoDado, ponto) {
   const jaEnviado = arquivoDado && !(arquivoDado instanceof Blob) && arquivoDado.formato;
   const b = m.base;
   const k = escalaAteMaiorTamanho(layoutPeca);
-  const arquivo = jaEnviado ? arquivoDado : await escolherImagemDeElemento(undefined, arquivoDado, () => b.w * 0.3 * k);
+  // Largura na peça: o tamanho real do arquivo (px ÷ dpi gravado nele), sem
+  // passar da peça; sem dpi no arquivo, 30% da largura da peça.
+  const larguraNaPeca = (wPx, hPx, dpi) => {
+    if (!(dpi > 0 && wPx > 0 && hPx > 0)) return b.w * 0.3;
+    const real = wPx / dpi * 25.4;
+    return Math.min(real, b.w * 0.95, b.h * 0.95 * wPx / hPx);
+  };
+  let wEscolhida = 0;
+  const arquivo = jaEnviado ? arquivoDado : await escolherImagemDeElemento(undefined, arquivoDado,
+    (wPx, hPx, dpi) => (wEscolhida = larguraNaPeca(wPx, hPx, dpi)) * k);
   if (!arquivo) return;
-  const w = b.w * 0.3;
-  const caixa = { x: (b.w - w) / 2, y: b.h * 0.3, w, h: w * proporcaoDoArquivo(arquivo) };
+  const prop = proporcaoDoArquivo(arquivo);
+  // Ampliada: o arquivo novo tem outro dpi; vale a largura calculada antes.
+  const w0 = jaEnviado ? b.w * 0.3
+    : arquivo.ampliada && wEscolhida ? wEscolhida
+      : arquivo.formato === "eps" && arquivo.bbox ? larguraNaPeca(1000, 1000 * prop, 1000 / EPS.tamanhoMmDoBbox(arquivo.bbox).w * 25.4)
+        : arquivo.larguraPx && !arquivo.semDpi ? larguraNaPeca(arquivo.larguraPx, arquivo.alturaPx, arquivo.dpi) : b.w * 0.3;
+  const w = w0 > 1 ? w0 : b.w * 0.3;
+  const caixa = { x: (b.w - w) / 2, y: Math.max(0, Math.min(b.h * 0.3, b.h - w * prop)), w, h: w * prop };
   if (ponto) {
     // Solta/cola: o centro da imagem onde o arquivo caiu.
     caixa.x = ponto.x * b.w / m.dim.w - caixa.w / 2;

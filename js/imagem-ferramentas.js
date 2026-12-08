@@ -463,7 +463,7 @@ const FerramentasImagem = (function () {
   }
 
   // Ao acrescentar uma imagem: se ela fica com menos de `dpiMin` no tamanho
-  // em que vai ser impressa, amplia com a IA até chegar lá. `larguraMm(w, h)`
+  // em que vai ser impressa, amplia com a IA até chegar lá. `larguraMm(w, h, dpiDoArquivo)`
   // diz a largura impressa (mm) para a imagem de w × h px. Só PNG (TIFF CMYK
   // e EPS ficam como estão). Devolve null (não precisou) ou
   // { file, dpiAntes, dpiDepois, metodo }.
@@ -475,7 +475,7 @@ const FerramentasImagem = (function () {
     let bmp;
     try { bmp = await createImageBitmap(file); } catch (e) { return null; }
     const w = bmp.width, h = bmp.height;
-    const mm = typeof o.larguraMm === "function" ? o.larguraMm(w, h) : Number(o.larguraMm);
+    const mm = typeof o.larguraMm === "function" ? o.larguraMm(w, h, await dpiDoArquivo(file)) : Number(o.larguraMm);
     if (!(mm > 0)) { if (bmp.close) bmp.close(); return null; }
     const dpiDe = (px) => Math.round(px / (mm / 25.4));
     const dpiAntes = dpiDe(w);
@@ -528,11 +528,21 @@ const FerramentasImagem = (function () {
     return n ? ok / n : 1;
   }
 
+  // dpi gravado no arquivo (PNG pHYs ou JPG JFIF); 0 se não tiver.
+  async function dpiDoArquivo(file) {
+    try {
+      const bytes = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+      if (bytes[0] === 0xff && bytes[1] === 0xd8) return dpiDoJpeg(bytes);
+      if (bytes[0] === 0x89 && bytes[1] === 0x50) return PngStream.lerCabecalho(new Uint8Array(await file.arrayBuffer())).dpi || 0;
+    } catch (e) { /* sem dpi */ }
+    return 0;
+  }
+
   const ehJpeg = (f) => /\.jpe?g$/i.test(f.name || "") || f.type === "image/jpeg";
   const ehWebp = (f) => /\.webp$/i.test(f.name || "") || f.type === "image/webp";
   const ehPng = (f) => /\.png$/i.test(f.name || "") || f.type === "image/png";
 
-  // Antes de subir: o que dá para oferecer. `larguraMm(w, h)`: largura
+  // Antes de subir: o que dá para oferecer. `larguraMm(w, h, dpiDoArquivo)`: largura
   // impressa (mm) no maior tamanho. Devolve null (EPS/TIFF/ilegível) ou
   // { transparente, fundoLiso, dpi, abaixoDpi }.
   async function analisarEntrada(file, larguraMm) {
@@ -541,7 +551,7 @@ const FerramentasImagem = (function () {
     try { c = await canvasDeBlob(file); } catch (e) { return null; }
     const transparente = temTransparencia(c);
     const fundoLiso = !transparente && bordaLisa(c) >= 0.6;
-    const mm = typeof larguraMm === "function" ? larguraMm(c.width, c.height) : Number(larguraMm);
+    const mm = typeof larguraMm === "function" ? larguraMm(c.width, c.height, await dpiDoArquivo(file)) : Number(larguraMm);
     const dpi = mm > 0 ? Math.round(c.width / (mm / 25.4)) : 0;
     return { transparente, fundoLiso, dpi, abaixoDpi: dpi > 0 && dpi < DPI_MINIMO };
   }
@@ -1364,5 +1374,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, analisarEntrada, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, analisarEntrada, dpiDoArquivo, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
 })();
