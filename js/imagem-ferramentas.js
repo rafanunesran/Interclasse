@@ -532,6 +532,20 @@ const FerramentasImagem = (function () {
   const ehWebp = (f) => /\.webp$/i.test(f.name || "") || f.type === "image/webp";
   const ehPng = (f) => /\.png$/i.test(f.name || "") || f.type === "image/png";
 
+  // Antes de subir: o que dá para oferecer. `larguraMm(w, h)`: largura
+  // impressa (mm) no maior tamanho. Devolve null (EPS/TIFF/ilegível) ou
+  // { transparente, fundoLiso, dpi, abaixoDpi }.
+  async function analisarEntrada(file, larguraMm) {
+    if (!file || !(ehPng(file) || ehJpeg(file) || ehWebp(file))) return null;
+    let c;
+    try { c = await canvasDeBlob(file); } catch (e) { return null; }
+    const transparente = temTransparencia(c);
+    const fundoLiso = !transparente && bordaLisa(c) >= 0.6;
+    const mm = typeof larguraMm === "function" ? larguraMm(c.width, c.height) : Number(larguraMm);
+    const dpi = mm > 0 ? Math.round(c.width / (mm / 25.4)) : 0;
+    return { transparente, fundoLiso, dpi, abaixoDpi: dpi > 0 && dpi < DPI_MINIMO };
+  }
+
   // Ao subir uma imagem: JPG/WebP viram PNG e, com `o.semFundo`, o fundo liso
   // em volta do desenho sai (a cor das bordas, só o que se liga às bordas) e
   // a sobra transparente é cortada. PNG que já tem transparência fica como
@@ -1350,5 +1364,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, analisarEntrada, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
 })();

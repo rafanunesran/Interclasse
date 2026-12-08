@@ -2150,7 +2150,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261208c";
+const VERSAO_MOCKUP3D = "20261208d";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2941,7 +2941,6 @@ function desenharEditorLayout() {
             <label class="campo-inline campo-rodape">${icone("ruler")}<select data-l="tam" aria-label="Tamanho">${tamanhosComMolde(layoutPeca).map((t) =>
               `<option value="${escAttr(t)}"${t === tam ? " selected" : ""}>${escapeHtmlAdmin(t)}${t === moldesConfig.tamanhoBase ? " (base)" : ""}</option>`).join("")}</select></label>
             <button type="button" class="estudio-prancha-bt${editarTodosTamanhos ? " ativo" : ""}" data-l="todosTam" title="${editarTodosTamanhos ? "Ligado: o que você mexer em qualquer tamanho vale para todos, adaptado à peça de cada um. Clique para mexer só no tamanho aberto." : "Desligado: o que você mexer vale só para o tamanho aberto. Clique para refletir em todos os tamanhos."}" aria-pressed="${editarTodosTamanhos}">${icone("link")} ${editarTodosTamanhos ? "Todos os tamanhos" : "Só este tamanho"}</button>
-            <button type="button" class="estudio-prancha-bt${tirarFundoAoSubir ? " ativo" : ""}" data-l="semFundo" title="${tirarFundoAoSubir ? "Ligado: ao subir PNG ou JPG, o fundo liso em volta do desenho sai sozinho (PNG já transparente fica como está). Clique para subir com o fundo." : "Desligado: a imagem sobe com o fundo. Clique para tirar o fundo ao subir."}" aria-pressed="${tirarFundoAoSubir}">${icone("eraser")} ${tirarFundoAoSubir ? "Sem fundo ao subir" : "Com fundo"}</button>
             <button type="button" class="estudio-prancha-bt${mostrarPrancha ? " ativo" : ""}" data-l="prancha" title="Mostrar todas as peças da faca juntas (arraste um elemento de uma peça para outra)" aria-pressed="${mostrarPrancha}">${icone("layout-grid")} Todas</button>
             <span class="estudio-zoom">
               <button type="button" data-zoom="-1" title="Diminuir" aria-label="Diminuir">${icone("minus")}</button>
@@ -3049,11 +3048,6 @@ function desenharEditorLayout() {
     mostrarPrancha = !mostrarPrancha;
     gravarPrefEditor("prancha", mostrarPrancha ? "1" : "0");
     layoutZoom = 1;
-    desenharEditorLayout();
-  };
-  if (q('[data-l="semFundo"]')) q('[data-l="semFundo"]').onclick = () => {
-    tirarFundoAoSubir = !tirarFundoAoSubir;
-    gravarPrefEditor("semFundo", tirarFundoAoSubir ? "1" : "0");
     desenharEditorLayout();
   };
   if (q('[data-l="todosTam"]')) q('[data-l="todosTam"]').onclick = () => {
@@ -3460,8 +3454,6 @@ let mostrarPrancha = lerPrefEditor("prancha", "1") !== "0";
 // a mudança vale para todos, adaptada à peça de cada tamanho. Desligado:
 // cria um ajuste só do tamanho aberto (como era antes).
 let editarTodosTamanhos = lerPrefEditor("todosTam", "1") !== "0";
-// Ao subir PNG/JPG, tira o fundo liso em volta do desenho (ligado por padrão).
-let tirarFundoAoSubir = lerPrefEditor("semFundo", "1") !== "0";
 
 function arranjoPrancha(tam) {
   if (!mostrarPrancha || vistaEditor === "3d" || EPS.PECAS_VIRTUAIS[layoutPeca]) return null;
@@ -5119,8 +5111,8 @@ function gravarCaixaLayout(el, m, caixa) {
 
 // Imagem própria de um elemento: PNG (600 dpi) ou EPS, enviado ao Drive.
 // `larguraMm(wPx, hPx)`: largura (mm) em que o PNG vai ser impresso no
-// maior tamanho. Abaixo de 400 dpi nela, a imagem é ampliada com IA antes
-// de subir (FerramentasImagem.garantirDpi) e o arquivo leva `ampliada`.
+// maior tamanho. Tirar o fundo e ampliar com IA (abaixo de 400 dpi) são
+// opcionais: perguntarTratamentoImagem pergunta na hora de subir.
 async function escolherImagemDeElemento(progresso, arquivoDado, larguraMm) {
   if (!exigirDriveProducao()) return null;
   const file = arquivoDado || await escolherArquivos(".png,image/png,.jpg,.jpeg,image/jpeg,.webp,image/webp,.tif,.tiff,image/tiff,.eps,.ps,application/postscript");
@@ -5137,12 +5129,16 @@ async function escolherImagemDeElemento(progresso, arquivoDado, larguraMm) {
       return { formato: "eps", partes: d.partes, epsId: d.epsId, bbox: d.bbox, previaUrl: d.previaUrl, nomeArquivo: d.nomeArquivo };
     }
     const marcar = progresso || ((t) => estadoSalvarLayout(t ? "Imagem: " + t : ""));
-    // JPG vira PNG e, com "Sem fundo ao subir" ligado, o fundo liso sai antes
-    // de ampliar (a IA amplia o desenho e a transparência juntos).
-    const prep = await FerramentasImagem.prepararEntrada(file, { semFundo: tirarFundoAoSubir, progresso: marcar });
+    // Tirar o fundo e ampliar com IA são opcionais: pergunta na hora, só o
+    // que se aplica a esta imagem. JPG vira PNG; o fundo sai antes de ampliar
+    // (a IA amplia o desenho e a transparência juntos).
+    const an = await FerramentasImagem.analisarEntrada(file, larguraMm);
+    const escolha = an && (an.fundoLiso || an.abaixoDpi) ? await perguntarTratamentoImagem(an, file.name || "") : {};
+    if (!escolha) return null;
+    const prep = await FerramentasImagem.prepararEntrada(file, { semFundo: !!escolha.semFundo, progresso: marcar });
     const entrada = prep ? prep.file : file;
     let hd = null;
-    if (larguraMm) {
+    if (larguraMm && escolha.ampliar) {
       try {
         hd = await FerramentasImagem.garantirDpi(entrada, { larguraMm, progresso: marcar });
       } catch (e) {
@@ -5152,7 +5148,7 @@ async function escolherImagemDeElemento(progresso, arquivoDado, larguraMm) {
     const d = await enviarPngProducao(hd ? hd.file : entrada, pref, marcar);
     if (!d) return null;
     if (prep && prep.fundoTirado) d.fundoTirado = { nomeOriginal: file.name || "" };
-    if (prep && (prep.fundoTirado || prep.motivo === "sem fundo liso")) avisoSemFundo(prep);
+    if (prep && prep.fundoTirado) avisoSemFundo(prep);
     if (hd) {
       d.ampliada = { dpiAntes: hd.dpiAntes, dpiDepois: hd.dpiDepois, metodo: hd.metodo, nomeOriginal: file.name || "" };
       avisoAmpliada(d.ampliada);
@@ -5274,9 +5270,48 @@ function escalaAteMaiorTamanho(pecaId, tam) {
 }
 
 // Aviso rápido (canto da tela) de que a imagem subiu ampliada.
+// Pergunta, ao subir PNG/JPG, se tira o fundo e se amplia com IA (só o que
+// se aplica). Lembra a última escolha. Devolve { semFundo, ampliar } ou null.
+function perguntarTratamentoImagem(an, nome) {
+  return new Promise((resolve) => {
+    const fundo = document.createElement("div");
+    fundo.className = "modal-pix modal-tratar-imagem";
+    const semFundo = lerPrefEditor("semFundo", "0") === "1";
+    const ampliar = lerPrefEditor("ampliarIa", "0") === "1";
+    fundo.innerHTML = `
+      <div class="modal-pix-conteudo modal-form-conteudo">
+        <button type="button" class="modal-pix-fechar" aria-label="Fechar">×</button>
+        <h3>Subir imagem</h3>
+        <p class="pix-ajuda">${escapeHtmlAdmin(nome)}</p>
+        <form>
+          ${an.fundoLiso ? `<label class="checkbox-inline"><input type="checkbox" name="semFundo" ${semFundo ? "checked" : ""} /> Tirar o fundo (o fundo liso em volta do desenho fica transparente)</label>` : ""}
+          ${an.abaixoDpi ? `<label class="checkbox-inline"><input type="checkbox" name="ampliar" ${ampliar ? "checked" : ""} /> Ampliar com IA até ${FerramentasImagem.DPI_MINIMO} dpi (está com ${an.dpi} dpi no tamanho impresso)</label>` : ""}
+          <div class="eps-botoes-gerar">
+            <button type="submit" class="primario">Subir</button>
+            <button type="button" class="secundario" data-cancelar>Cancelar</button>
+          </div>
+        </form>
+      </div>`;
+    const form = fundo.querySelector("form");
+    const fechar = (valor) => { fundo.remove(); resolve(valor); };
+    fundo.querySelector(".modal-pix-fechar").onclick = () => fechar(null);
+    fundo.querySelector("[data-cancelar]").onclick = () => fechar(null);
+    fundo.addEventListener("click", (ev) => { if (ev.target === fundo) fechar(null); });
+    form.onsubmit = (ev) => {
+      ev.preventDefault();
+      const r = { semFundo: !!(form.semFundo && form.semFundo.checked), ampliar: !!(form.ampliar && form.ampliar.checked) };
+      if (form.semFundo) gravarPrefEditor("semFundo", r.semFundo ? "1" : "0");
+      if (form.ampliar) gravarPrefEditor("ampliarIa", r.ampliar ? "1" : "0");
+      fechar(r);
+    };
+    document.body.appendChild(fundo);
+    form.querySelector("button[type=submit]").focus();
+  });
+}
+
 function avisoSemFundo(prep) {
   const txt = prep.fundoTirado
-    ? "Fundo tirado ao subir. Se não queria, desligue \"Sem fundo ao subir\" no rodapé e envie de novo."
+    ? "Fundo tirado ao subir."
     : "Esta imagem não tem fundo liso: foi enviada com o fundo. Use Tirar fundo nas ferramentas da imagem.";
   const el = document.createElement("div");
   el.className = "aviso-ampliada";
