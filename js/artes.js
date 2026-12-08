@@ -2147,7 +2147,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261203g";
+const VERSAO_MOCKUP3D = "20261207a";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -2937,6 +2937,7 @@ function desenharEditorLayout() {
             <span class="estudio-divisor"></span>
             <label class="campo-inline campo-rodape">${icone("ruler")}<select data-l="tam" aria-label="Tamanho">${tamanhosComMolde(layoutPeca).map((t) =>
               `<option value="${escAttr(t)}"${t === tam ? " selected" : ""}>${escapeHtmlAdmin(t)}${t === moldesConfig.tamanhoBase ? " (base)" : ""}</option>`).join("")}</select></label>
+            <button type="button" class="estudio-prancha-bt${editarTodosTamanhos ? " ativo" : ""}" data-l="todosTam" title="${editarTodosTamanhos ? "Ligado: o que você mexer em qualquer tamanho vale para todos, adaptado à peça de cada um. Clique para mexer só no tamanho aberto." : "Desligado: o que você mexer vale só para o tamanho aberto. Clique para refletir em todos os tamanhos."}" aria-pressed="${editarTodosTamanhos}">${icone("link")} ${editarTodosTamanhos ? "Todos os tamanhos" : "Só este tamanho"}</button>
             <button type="button" class="estudio-prancha-bt${mostrarPrancha ? " ativo" : ""}" data-l="prancha" title="Mostrar todas as peças da faca juntas (arraste um elemento de uma peça para outra)" aria-pressed="${mostrarPrancha}">${icone("layout-grid")} Todas</button>
             <span class="estudio-zoom">
               <button type="button" data-zoom="-1" title="Diminuir" aria-label="Diminuir">${icone("minus")}</button>
@@ -3044,6 +3045,11 @@ function desenharEditorLayout() {
     mostrarPrancha = !mostrarPrancha;
     gravarPrefEditor("prancha", mostrarPrancha ? "1" : "0");
     layoutZoom = 1;
+    desenharEditorLayout();
+  };
+  if (q('[data-l="todosTam"]')) q('[data-l="todosTam"]').onclick = () => {
+    editarTodosTamanhos = !editarTodosTamanhos;
+    gravarPrefEditor("todosTam", editarTodosTamanhos ? "1" : "0");
     desenharEditorLayout();
   };
   if (q('[data-l="abrirCliente"]')) q('[data-l="abrirCliente"]').onclick = () => abrirArteDoCliente(cliDoTime);
@@ -3440,6 +3446,11 @@ const PRANCHA_FOLGA_MM = 70;   // entre peças lado a lado
 const PRANCHA_FOLGA_V_MM = 90; // entre linhas (cabe o nome da peça e a régua)
 const PRANCHA_RESPIRO_PX = 28;
 let mostrarPrancha = lerPrefEditor("prancha", "1") !== "0";
+// Ligado (padrão): mexer na posição ou no tamanho de um elemento em qualquer
+// tamanho grava no base (proporcional) e tira os ajustes por tamanho, então
+// a mudança vale para todos, adaptada à peça de cada tamanho. Desligado:
+// cria um ajuste só do tamanho aberto (como era antes).
+let editarTodosTamanhos = lerPrefEditor("todosTam", "1") !== "0";
 
 function arranjoPrancha(tam) {
   if (!mostrarPrancha || vistaEditor === "3d" || EPS.PECAS_VIRTUAIS[layoutPeca]) return null;
@@ -5042,12 +5053,19 @@ function gravarEstiloElemento(elId, k, v, semDesenhar) {
 // Grava a caixa onde ela deve ir: no layout geral (tamanho base = posição do
 // elemento; outro tamanho = ajuste daquele tamanho) ou no ajuste do time.
 function gravarCaixaLayout(el, m, caixa) {
-  const c = { x: arred1(caixa.x), y: arred1(caixa.y), w: arred1(caixa.w), h: arred1(caixa.h) };
+  const c0 = { x: arred1(caixa.x), y: arred1(caixa.y), w: arred1(caixa.w), h: arred1(caixa.h) };
+  // Em todos os tamanhos: a caixa vai para o base (convertida pela proporção
+  // das peças) e os ajustes por tamanho saem, para todos seguirem o base.
+  const todos = editarTodosTamanhos;
+  const noBase = m.ehBase || todos;
+  const c = m.ehBase ? c0 : todos ? caixaParaBase(c0, m) : c0;
   if (layoutModo && ehExtra(el.id)) {
     // Elemento só do time: muda a caixa dele mesmo (base ou o tamanho).
     mudarExtra(el.id, (e) => {
-      if (m.ehBase) e.caixa = c;
-      else {
+      if (noBase) {
+        e.caixa = c;
+        if (todos) delete e.ajustes;
+      } else {
         e.ajustes = e.ajustes || {};
         e.ajustes[m.tam] = c;
       }
@@ -5068,16 +5086,20 @@ function gravarCaixaLayout(el, m, caixa) {
       if (daComum.base) aj.base = limparParaFirestore(daComum.base);
       if (daComum.tamanhos) aj.tamanhos = limparParaFirestore(daComum.tamanhos);
     }
-    if (m.ehBase) aj.base = c;
-    else {
+    if (noBase) {
+      aj.base = c;
+      if (todos) delete aj.tamanhos;
+    } else {
       aj.tamanhos = aj.tamanhos || {};
       aj.tamanhos[m.tam] = c;
     }
     nivel.gravar();
     return;
   }
-  if (m.ehBase) el.caixa = c;
-  else {
+  if (noBase) {
+    el.caixa = c;
+    if (todos) delete el.ajustes;
+  } else {
     el.ajustes = el.ajustes || {};
     el.ajustes[m.tam] = c;
   }
@@ -5636,8 +5658,9 @@ function renderizarPainelLayout() {
     ? aj ? `Este time tem ajuste próprio${temPosicao ? " de posição" : ""}${temPosicao && temEstilo ? " e" : ""}${temEstilo ? " de estilo" : ""}${aj.oculto ? " (oculto)" : ""}.`
       : "Igual ao layout geral — mudar qualquer coisa aqui cria um ajuste só para este time."
     : m.ehBase ? `Posição no tamanho base (${escapeHtmlAdmin(m.tam)}).`
-      : el.ajustes && el.ajustes[m.tam] ? `Ajuste próprio do tamanho ${escapeHtmlAdmin(m.tam)}.`
-        : `Tamanho ${escapeHtmlAdmin(m.tam)}: proporcional ao base. Mexer aqui cria um ajuste só deste tamanho.`;
+      : el.ajustes && el.ajustes[m.tam] ? `Ajuste próprio do tamanho ${escapeHtmlAdmin(m.tam)}.${editarTodosTamanhos ? " Mexer aqui volta a valer para todos os tamanhos." : ""}`
+        : editarTodosTamanhos ? `Tamanho ${escapeHtmlAdmin(m.tam)}: proporcional ao base. Mexer aqui vale para todos os tamanhos, adaptado a cada peça.`
+          : `Tamanho ${escapeHtmlAdmin(m.tam)}: proporcional ao base. Mexer aqui cria um ajuste só deste tamanho.`;
 
   let html = `
     <section class="painel-secao painel-selecionado">
