@@ -2150,7 +2150,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261208f";
+const VERSAO_MOCKUP3D = "20261208g";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -5135,7 +5135,7 @@ async function escolherImagemDeElemento(progresso, arquivoDado, larguraMm) {
     const an = await FerramentasImagem.analisarEntrada(file, larguraMm);
     const escolha = an && (an.fundoLiso || an.temPreto || an.abaixoDpi) ? await perguntarTratamentoImagem(an, file.name || "") : {};
     if (!escolha) return null;
-    const prep = await FerramentasImagem.prepararEntrada(file, { semFundo: escolha.semFundo || false, tolPreto: escolha.tolPreto, progresso: marcar });
+    const prep = await FerramentasImagem.prepararEntrada(file, { semFundo: escolha.semFundo || false, tolPreto: escolha.tolPreto, tolFundo: escolha.tolFundo, frestas: escolha.frestas, progresso: marcar });
     const entrada = prep ? prep.file : file;
     let hd = null;
     if (larguraMm && escolha.ampliar) {
@@ -5280,6 +5280,8 @@ function perguntarTratamentoImagem(an, nome) {
     let modo = lerPrefEditor("fundoModo", lerPrefEditor("semFundo", "0") === "1" ? "liso" : "");
     if ((modo === "liso" && !an.fundoLiso) || (modo === "preto" && !an.temPreto)) modo = "";
     const tol = Number(lerPrefEditor("tolPreto", "8")) || 0;
+    const tolFundo = Number(lerPrefEditor("tolFundo", "16")) || 16;
+    const frestas = lerPrefEditor("frestas", "0") === "1";
     const ampliar = lerPrefEditor("ampliarIa", "0") === "1";
     const opcao = (v, txt) => `<label class="checkbox-inline"><input type="radio" name="modo" value="${v}" ${modo === v ? "checked" : ""} /> ${txt}</label>`;
     const temFundo = an.fundoLiso || an.temPreto;
@@ -5291,7 +5293,11 @@ function perguntarTratamentoImagem(an, nome) {
         <form>
           ${temFundo ? `<div class="tratar-previa"><canvas></canvas></div>
           ${opcao("", "Manter como está")}
-          ${an.fundoLiso ? opcao("liso", "Tirar o fundo liso (só o que está em volta do desenho)") : ""}
+          ${an.fundoLiso ? opcao("liso", "Tirar o fundo liso (a cor das bordas da imagem)") : ""}
+          ${an.fundoLiso ? `<div data-so-liso>
+            <label>Força: <output>${tolFundo}</output>%<input type="range" name="tolFundo" min="2" max="60" step="1" value="${tolFundo}" /></label>
+            <label class="checkbox-inline"><input type="checkbox" name="frestas" ${frestas ? "checked" : ""} /> Também nas frestas e buracos (a cor do fundo sai em toda a imagem, não só a ligada às bordas)</label>
+          </div>` : ""}
           ${an.temPreto ? opcao("preto", "Tirar só o preto (K): todo preto da imagem fica transparente") : ""}
           ${an.temPreto ? `<label data-so-preto>Quanto do escuro sai: <output>${tol}</output>%<input type="range" name="tolPreto" min="0" max="40" step="1" value="${tol}" /></label>` : ""}` : ""}
           ${an.abaixoDpi ? `<label class="checkbox-inline"><input type="checkbox" name="ampliar" ${ampliar ? "checked" : ""} /> Ampliar com IA até ${FerramentasImagem.DPI_MINIMO} dpi (está com ${an.dpi} dpi no tamanho impresso)</label>` : ""}
@@ -5308,12 +5314,15 @@ function perguntarTratamentoImagem(an, nome) {
       const so = fundo.querySelector("[data-so-preto]");
       const m = (form.querySelector("input[name=modo]:checked") || {}).value || "";
       if (so) so.classList.toggle("oculto", m !== "preto");
+      const sl = fundo.querySelector("[data-so-liso]");
+      if (sl) sl.classList.toggle("oculto", m !== "liso");
+      if (form.tolFundo) sl.querySelector("output").textContent = form.tolFundo.value;
       if (!cv || !an.mini) return;
       const v = ++vez;
       const t = form.tolPreto ? Number(form.tolPreto.value) : tol;
       if (form.tolPreto) so.querySelector("output").textContent = t;
       const img = m === "preto" ? await FerramentasImagem.tirarPreto(an.mini, { tol: t, suave: 12 })
-        : m === "liso" ? await FerramentasImagem.tirarFundo(an.mini, { tol: 16, suave: 10, contiguo: true, cor: null })
+        : m === "liso" ? await FerramentasImagem.tirarFundo(an.mini, { tol: Number(form.tolFundo.value), suave: 10, contiguo: !form.frestas.checked, cor: null })
           : an.mini;
       if (v !== vez) return;
       cv.width = img.width; cv.height = img.height;
@@ -5331,10 +5340,13 @@ function perguntarTratamentoImagem(an, nome) {
       const r = {
         semFundo: m === "preto" ? "preto" : m === "liso",
         tolPreto: form.tolPreto ? Number(form.tolPreto.value) : tol,
+        tolFundo: form.tolFundo ? Number(form.tolFundo.value) : tolFundo,
+        frestas: !!(form.frestas && form.frestas.checked),
         ampliar: !!(form.ampliar && form.ampliar.checked)
       };
       if (temFundo) gravarPrefEditor("fundoModo", m);
       if (form.tolPreto) gravarPrefEditor("tolPreto", String(r.tolPreto));
+      if (form.tolFundo) { gravarPrefEditor("tolFundo", String(r.tolFundo)); gravarPrefEditor("frestas", r.frestas ? "1" : "0"); }
       if (form.ampliar) gravarPrefEditor("ampliarIa", r.ampliar ? "1" : "0");
       fechar(r);
     };

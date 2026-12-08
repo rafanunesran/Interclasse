@@ -649,7 +649,7 @@ const FerramentasImagem = (function () {
       else if (bordaLisa(c) < 0.6) motivo = "sem fundo liso";
       else {
         andamento("tirando o fundo…");
-        const sem = await tirarFundo(c, { tol: 16, suave: 10, contiguo: true, cor: null },
+        const sem = await tirarFundo(c, { tol: o.tolFundo == null ? 16 : o.tolFundo, suave: 10, contiguo: o.frestas ? false : true, cor: null },
           (f) => andamento(`tirando o fundo ${Math.round(f * 100)}%…`));
         const l = limitesVisiveis(sem);
         if (l.w > 4 && l.h > 4) {
