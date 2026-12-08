@@ -495,6 +495,94 @@ const FerramentasImagem = (function () {
     return { file: new File([blob], nome, { type: "image/png" }), dpiAntes, dpiDepois, metodo: r.metodo, larguraPx: r.canvas.width, alturaPx: r.canvas.height };
   }
 
+  // ---------------- Entrada de imagem (subir JPG/PNG sem fundo) ----------------
+  // dpi gravado no cabeçalho JFIF do JPG (0 se não tiver).
+  function dpiDoJpeg(bytes) {
+    let i = 2;
+    while (i + 4 < bytes.length && bytes[i] === 0xff) {
+      const marca = bytes[i + 1], tam = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (marca === 0xe0 && bytes[i + 4] === 0x4a && bytes[i + 5] === 0x46 && bytes[i + 6] === 0x49 && bytes[i + 7] === 0x46) {
+        const un = bytes[i + 11], x = (bytes[i + 12] << 8) | bytes[i + 13];
+        return un === 1 ? x : un === 2 ? Math.round(x * 2.54) : 0;
+      }
+      if (marca === 0xda) break;
+      i += 2 + tam;
+    }
+    return 0;
+  }
+
+  // Parte da borda (0..1) que tem a mesma cor do fundo: perto de 1 = fundo liso.
+  function bordaLisa(c) {
+    const { width: w, height: h } = c;
+    const d = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    const cor = corDasBordas(c);
+    if (!cor) return 1;
+    let ok = 0, n = 0;
+    const ver = (x, y) => {
+      const i = (y * w + x) * 4;
+      n++;
+      if (Math.abs(d[i] - cor[0]) + Math.abs(d[i + 1] - cor[1]) + Math.abs(d[i + 2] - cor[2]) < 60) ok++;
+    };
+    for (let x = 0; x < w; x += 2) { ver(x, 0); ver(x, h - 1); }
+    for (let y = 0; y < h; y += 2) { ver(0, y); ver(w - 1, y); }
+    return n ? ok / n : 1;
+  }
+
+  const ehJpeg = (f) => /\.jpe?g$/i.test(f.name || "") || f.type === "image/jpeg";
+  const ehWebp = (f) => /\.webp$/i.test(f.name || "") || f.type === "image/webp";
+  const ehPng = (f) => /\.png$/i.test(f.name || "") || f.type === "image/png";
+
+  // Ao subir uma imagem: JPG/WebP viram PNG e, com `o.semFundo`, o fundo liso
+  // em volta do desenho sai (a cor das bordas, só o que se liga às bordas) e
+  // a sobra transparente é cortada. PNG que já tem transparência fica como
+  // está. Foto sem fundo liso também fica (avisa em `motivo`).
+  // Devolve null (nada mudou) ou { file, convertido, fundoTirado, motivo }.
+  async function prepararEntrada(file, opcoes) {
+    const o = opcoes || {};
+    if (!file || !(ehPng(file) || ehJpeg(file) || ehWebp(file))) return null;
+    const convertido = !ehPng(file);
+    if (!convertido && !o.semFundo) return null;
+    const andamento = o.progresso || (() => {});
+    let c;
+    try { c = await canvasDeBlob(file); } catch (e) {
+      if (convertido) throw new Error("Não foi possível ler esta imagem.");
+      return null;
+    }
+    let dpi = 0;
+    if (ehJpeg(file)) dpi = dpiDoJpeg(new Uint8Array(await file.slice(0, 65536).arrayBuffer()));
+    else if (!convertido) {
+      try { const info = PngStream.lerCabecalho(new Uint8Array(await file.arrayBuffer())); dpi = info.dpi || 0; } catch (e) { /* sem dpi */ }
+    }
+    let fundoTirado = false, motivo = "";
+    if (o.semFundo) {
+      if (temTransparencia(c)) motivo = "já transparente";
+      else if (bordaLisa(c) < 0.6) motivo = "sem fundo liso";
+      else {
+        andamento("tirando o fundo…");
+        const sem = await tirarFundo(c, { tol: 16, suave: 10, contiguo: true, cor: null },
+          (f) => andamento(`tirando o fundo ${Math.round(f * 100)}%…`));
+        const l = limitesVisiveis(sem);
+        if (l.w > 4 && l.h > 4) {
+          fundoTirado = true;
+          c = sem;
+          if (l.w < sem.width - 2 || l.h < sem.height - 2) {
+            const m = 4;
+            const x0 = Math.max(0, l.x - m), y0 = Math.max(0, l.y - m);
+            const w = Math.min(sem.width - x0, l.w + 2 * m), h = Math.min(sem.height - y0, l.h + 2 * m);
+            c = novoCanvas(w, h);
+            c.getContext("2d").drawImage(sem, x0, y0, w, h, 0, 0, w, h);
+          }
+        } else motivo = "o desenho sumiria junto";
+      }
+    }
+    if (!convertido && !fundoTirado) return motivo ? { file, convertido, fundoTirado, motivo } : null;
+    andamento("gravando o PNG…");
+    let blob = await canvasParaBlob(c);
+    if (dpi > 0) blob = await pngComDpi(blob, dpi);
+    const nome = (file.name || "imagem").replace(/\.(png|jpe?g|webp)$/i, "") + (fundoTirado ? "-sem-fundo" : "") + ".png";
+    return { file: new File([blob], nome, { type: "image/png" }), convertido, fundoTirado, motivo };
+  }
+
   // Desfoque de caixa em 2 passadas (perto de um gaussiano), separável.
   function desfocar(src, w, h, r) {
     let a = src, b = new Float32Array(src.length);
@@ -1262,5 +1350,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
 })();
