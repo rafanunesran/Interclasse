@@ -551,9 +551,70 @@ const FerramentasImagem = (function () {
     try { c = await canvasDeBlob(file); } catch (e) { return null; }
     const transparente = temTransparencia(c);
     const fundoLiso = !transparente && bordaLisa(c) >= 0.6;
+    const temPreto = parteEscura(c) > 0.02;
     const mm = typeof larguraMm === "function" ? larguraMm(c.width, c.height, await dpiDoArquivo(file)) : Number(larguraMm);
     const dpi = mm > 0 ? Math.round(c.width / (mm / 25.4)) : 0;
-    return { transparente, fundoLiso, dpi, abaixoDpi: dpi > 0 && dpi < DPI_MINIMO };
+    const r = Math.min(1, 240 / Math.max(c.width, c.height));
+    const mini = novoCanvas(c.width * r, c.height * r);
+    mini.getContext("2d").drawImage(c, 0, 0, mini.width, mini.height);
+    return { transparente, fundoLiso, temPreto, dpi, abaixoDpi: dpi > 0 && dpi < DPI_MINIMO, mini };
+  }
+
+  // Parte (0..1) da imagem que é preta ou quase (amostrada).
+  function parteEscura(c) {
+    const d = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+    const passo = Math.max(4, Math.floor(d.length / 4 / 200000) * 4);
+    let n = 0, esc = 0;
+    for (let i = 0; i < d.length; i += passo) {
+      if (d[i + 3] < 128) continue;
+      n++;
+      if (Math.max(d[i], d[i + 1], d[i + 2]) < 40) esc++;
+    }
+    return n ? esc / n : 0;
+  }
+
+  // Tirar só o preto (o K): todo pixel escuro vira transparente, em qualquer
+  // lugar da imagem (não só o fundo). O alfa acompanha o brilho (o canal mais
+  // claro), com `o.tol` (0..60, % do brilho que vira 0) e `o.suave` (faixa de
+  // transição); na transição a cor perde o preto que tinha misturado
+  // (sem franja escura).
+  async function tirarPreto(src, o, progresso) {
+    const { width: w, height: h } = src;
+    const out = novoCanvas(w, h);
+    const ctx = out.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0);
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    const lim = (Math.max(0, o.tol) / 100) * 255;
+    const faixa = Math.max(1, (Math.max(0, o.suave) / 100) * 255);
+    for (let p = 0, i = 0; p < d.length; p += 4, i++) {
+      const v = Math.max(d[p], d[p + 1], d[p + 2]);
+      if (v >= lim + faixa) continue;
+      if (v <= lim) { d[p + 3] = 0; continue; }
+      const f = (v - lim) / faixa;
+      // Cor sem o preto misturado: o canal mais claro vai para o topo da faixa.
+      const k = (lim + faixa) / v;
+      d[p] = Math.min(255, d[p] * k);
+      d[p + 1] = Math.min(255, d[p + 1] * k);
+      d[p + 2] = Math.min(255, d[p + 2] * k);
+      d[p + 3] = Math.round(d[p + 3] * f);
+      if (progresso && (i & 0xfffff) === 0) { progresso(i / (w * h)); await pausa(); }
+    }
+    ctx.putImageData(img, 0, 0);
+    return out;
+  }
+
+  // Corta a sobra transparente em volta (margem de 4 px).
+  function cortarSobra(c) {
+    const l = limitesVisiveis(c);
+    if (!(l.w > 4 && l.h > 4)) return null;
+    if (l.w >= c.width - 2 && l.h >= c.height - 2) return c;
+    const m = 4;
+    const x0 = Math.max(0, l.x - m), y0 = Math.max(0, l.y - m);
+    const w = Math.min(c.width - x0, l.w + 2 * m), h = Math.min(c.height - y0, l.h + 2 * m);
+    const out = novoCanvas(w, h);
+    out.getContext("2d").drawImage(c, x0, y0, w, h, 0, 0, w, h);
+    return out;
   }
 
   // Ao subir uma imagem: JPG/WebP viram PNG e, com `o.semFundo`, o fundo liso
@@ -578,7 +639,12 @@ const FerramentasImagem = (function () {
       try { const info = PngStream.lerCabecalho(new Uint8Array(await file.arrayBuffer())); dpi = info.dpi || 0; } catch (e) { /* sem dpi */ }
     }
     let fundoTirado = false, motivo = "";
-    if (o.semFundo) {
+    if (o.semFundo === "preto") {
+      andamento("tirando o preto…");
+      const sem = cortarSobra(await tirarPreto(c, { tol: o.tolPreto == null ? 8 : o.tolPreto, suave: o.suavePreto == null ? 12 : o.suavePreto },
+        (f) => andamento(`tirando o preto ${Math.round(f * 100)}%…`)));
+      if (sem) { c = sem; fundoTirado = true; } else motivo = "o desenho sumiria junto";
+    } else if (o.semFundo) {
       if (temTransparencia(c)) motivo = "já transparente";
       else if (bordaLisa(c) < 0.6) motivo = "sem fundo liso";
       else {
@@ -603,7 +669,7 @@ const FerramentasImagem = (function () {
     andamento("gravando o PNG…");
     let blob = await canvasParaBlob(c);
     if (dpi > 0) blob = await pngComDpi(blob, dpi);
-    const nome = (file.name || "imagem").replace(/\.(png|jpe?g|webp)$/i, "") + (fundoTirado ? "-sem-fundo" : "") + ".png";
+    const nome = (file.name || "imagem").replace(/\.(png|jpe?g|webp)$/i, "") + (fundoTirado ? (o.semFundo === "preto" ? "-sem-preto" : "-sem-fundo") : "") + ".png";
     return { file: new File([blob], nome, { type: "image/png" }), convertido, fundoTirado, motivo };
   }
 
@@ -1374,5 +1440,5 @@ const FerramentasImagem = (function () {
     });
   }
 
-  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, analisarEntrada, dpiDoArquivo, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
+  return { abrir, TITULOS, ICONES, canvasDoArquivo, tirarFundo, corDasBordas, meioTom, ampliar, ampliarIa, garantirDpi, prepararEntrada, tirarPreto, analisarEntrada, dpiDoArquivo, DPI_MINIMO, tracar, epsDoTracado, svgDoTracado, limitesVisiveis };
 })();

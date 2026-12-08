@@ -3594,3 +3594,9 @@ main:has(#painelAdmin .secao-aba:not(.oculto) .estudio-corpo.vista-3d) { max-wid
 .ci-estimativa-sel .ci-estimativa-corpo { max-height: 45vh; overflow: auto; background: #fff; border-radius: 8px; padding: 6px 10px; margin-top: 6px; }
 .ci-estimativa-sel .ci-faixa-atual td { background: rgba(46, 160, 67, .12); }
 .ci-estimativa-sel .ci-faixa-passada td { opacity: .55; }
+
+/* Janela de subir imagem: prévia do fundo tirado (xadrez = transparente). */
+.tratar-previa { display: flex; justify-content: center; padding: 8px; margin-bottom: 8px; border-radius: 8px;
+  background: repeating-conic-gradient(#d4d4d8 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
+.tratar-previa canvas { max-width: 100%; max-height: 240px; }
+.modal-tratar-imagem input[type="range"] { width: 100%; }

@@ -2150,7 +2150,7 @@ async function arteDoClienteEmCanvas(time, timeId, tam, op) {
 // ---------------- Mockup 3D (js/mockup3d.js) ----------------
 // Carregado só quando é usado (three.js ~600 KB + os modelos). Sem WebGL
 // ou com erro, o mockup em foto (js/mockup.js) continua valendo.
-const VERSAO_MOCKUP3D = "20261208e";
+const VERSAO_MOCKUP3D = "20261208f";
 let promessaMockup3D = null;
 function obterMockup3D() {
   if (window.Mockup3D) return Promise.resolve(window.Mockup3D);
@@ -5133,9 +5133,9 @@ async function escolherImagemDeElemento(progresso, arquivoDado, larguraMm) {
     // que se aplica a esta imagem. JPG vira PNG; o fundo sai antes de ampliar
     // (a IA amplia o desenho e a transparência juntos).
     const an = await FerramentasImagem.analisarEntrada(file, larguraMm);
-    const escolha = an && (an.fundoLiso || an.abaixoDpi) ? await perguntarTratamentoImagem(an, file.name || "") : {};
+    const escolha = an && (an.fundoLiso || an.temPreto || an.abaixoDpi) ? await perguntarTratamentoImagem(an, file.name || "") : {};
     if (!escolha) return null;
-    const prep = await FerramentasImagem.prepararEntrada(file, { semFundo: !!escolha.semFundo, progresso: marcar });
+    const prep = await FerramentasImagem.prepararEntrada(file, { semFundo: escolha.semFundo || false, tolPreto: escolha.tolPreto, progresso: marcar });
     const entrada = prep ? prep.file : file;
     let hd = null;
     if (larguraMm && escolha.ampliar) {
@@ -5270,21 +5270,30 @@ function escalaAteMaiorTamanho(pecaId, tam) {
 }
 
 // Aviso rápido (canto da tela) de que a imagem subiu ampliada.
-// Pergunta, ao subir PNG/JPG, se tira o fundo e se amplia com IA (só o que
-// se aplica). Lembra a última escolha. Devolve { semFundo, ampliar } ou null.
+// Pergunta, ao subir PNG/JPG, se tira o fundo (o liso em volta ou só o
+// preto, o K) e se amplia com IA — só o que se aplica, com prévia. Lembra a
+// última escolha. Devolve { semFundo: false | true | "preto", tolPreto, ampliar } ou null.
 function perguntarTratamentoImagem(an, nome) {
   return new Promise((resolve) => {
     const fundo = document.createElement("div");
     fundo.className = "modal-pix modal-tratar-imagem";
-    const semFundo = lerPrefEditor("semFundo", "0") === "1";
+    let modo = lerPrefEditor("fundoModo", lerPrefEditor("semFundo", "0") === "1" ? "liso" : "");
+    if ((modo === "liso" && !an.fundoLiso) || (modo === "preto" && !an.temPreto)) modo = "";
+    const tol = Number(lerPrefEditor("tolPreto", "8")) || 0;
     const ampliar = lerPrefEditor("ampliarIa", "0") === "1";
+    const opcao = (v, txt) => `<label class="checkbox-inline"><input type="radio" name="modo" value="${v}" ${modo === v ? "checked" : ""} /> ${txt}</label>`;
+    const temFundo = an.fundoLiso || an.temPreto;
     fundo.innerHTML = `
       <div class="modal-pix-conteudo modal-form-conteudo">
         <button type="button" class="modal-pix-fechar" aria-label="Fechar">×</button>
         <h3>Subir imagem</h3>
         <p class="pix-ajuda">${escapeHtmlAdmin(nome)}</p>
         <form>
-          ${an.fundoLiso ? `<label class="checkbox-inline"><input type="checkbox" name="semFundo" ${semFundo ? "checked" : ""} /> Tirar o fundo (o fundo liso em volta do desenho fica transparente)</label>` : ""}
+          ${temFundo ? `<div class="tratar-previa"><canvas></canvas></div>
+          ${opcao("", "Manter como está")}
+          ${an.fundoLiso ? opcao("liso", "Tirar o fundo liso (só o que está em volta do desenho)") : ""}
+          ${an.temPreto ? opcao("preto", "Tirar só o preto (K): todo preto da imagem fica transparente") : ""}
+          ${an.temPreto ? `<label data-so-preto>Quanto do escuro sai: <output>${tol}</output>%<input type="range" name="tolPreto" min="0" max="40" step="1" value="${tol}" /></label>` : ""}` : ""}
           ${an.abaixoDpi ? `<label class="checkbox-inline"><input type="checkbox" name="ampliar" ${ampliar ? "checked" : ""} /> Ampliar com IA até ${FerramentasImagem.DPI_MINIMO} dpi (está com ${an.dpi} dpi no tamanho impresso)</label>` : ""}
           <div class="eps-botoes-gerar">
             <button type="submit" class="primario">Subir</button>
@@ -5293,14 +5302,39 @@ function perguntarTratamentoImagem(an, nome) {
         </form>
       </div>`;
     const form = fundo.querySelector("form");
+    const cv = fundo.querySelector(".tratar-previa canvas");
+    let vez = 0;
+    const previa = async () => {
+      const so = fundo.querySelector("[data-so-preto]");
+      const m = (form.querySelector("input[name=modo]:checked") || {}).value || "";
+      if (so) so.classList.toggle("oculto", m !== "preto");
+      if (!cv || !an.mini) return;
+      const v = ++vez;
+      const t = form.tolPreto ? Number(form.tolPreto.value) : tol;
+      if (form.tolPreto) so.querySelector("output").textContent = t;
+      const img = m === "preto" ? await FerramentasImagem.tirarPreto(an.mini, { tol: t, suave: 12 })
+        : m === "liso" ? await FerramentasImagem.tirarFundo(an.mini, { tol: 16, suave: 10, contiguo: true, cor: null })
+          : an.mini;
+      if (v !== vez) return;
+      cv.width = img.width; cv.height = img.height;
+      cv.getContext("2d").drawImage(img, 0, 0);
+    };
+    form.addEventListener("input", previa);
+    previa();
     const fechar = (valor) => { fundo.remove(); resolve(valor); };
     fundo.querySelector(".modal-pix-fechar").onclick = () => fechar(null);
     fundo.querySelector("[data-cancelar]").onclick = () => fechar(null);
     fundo.addEventListener("click", (ev) => { if (ev.target === fundo) fechar(null); });
     form.onsubmit = (ev) => {
       ev.preventDefault();
-      const r = { semFundo: !!(form.semFundo && form.semFundo.checked), ampliar: !!(form.ampliar && form.ampliar.checked) };
-      if (form.semFundo) gravarPrefEditor("semFundo", r.semFundo ? "1" : "0");
+      const m = (form.querySelector("input[name=modo]:checked") || {}).value || "";
+      const r = {
+        semFundo: m === "preto" ? "preto" : m === "liso",
+        tolPreto: form.tolPreto ? Number(form.tolPreto.value) : tol,
+        ampliar: !!(form.ampliar && form.ampliar.checked)
+      };
+      if (temFundo) gravarPrefEditor("fundoModo", m);
+      if (form.tolPreto) gravarPrefEditor("tolPreto", String(r.tolPreto));
       if (form.ampliar) gravarPrefEditor("ampliarIa", r.ampliar ? "1" : "0");
       fechar(r);
     };
@@ -5311,7 +5345,7 @@ function perguntarTratamentoImagem(an, nome) {
 
 function avisoSemFundo(prep) {
   const txt = prep.fundoTirado
-    ? "Fundo tirado ao subir."
+    ? (prep.file && /-sem-preto\.png$/.test(prep.file.name) ? "Preto tirado ao subir." : "Fundo tirado ao subir.")
     : "Esta imagem não tem fundo liso: foi enviada com o fundo. Use Tirar fundo nas ferramentas da imagem.";
   const el = document.createElement("div");
   el.className = "aviso-ampliada";
